@@ -29,6 +29,7 @@ TZ = timezone(timedelta(hours=8))
 AFTERSALES_TYPE_IDS = ()
 CREDENTIAL_SERVICE = "Xiaoshouyi-P05-readonly-MCP"
 CREDENTIAL_ENTRY = "access-token"
+CLIENT_CREDENTIAL_ENTRY = "oauth-client"
 REQUEST_TIMEOUT = 20
 CASE_FIELDS = ("id", "caseNo", "name", "caseAccountId", "caseStatus", "entityType", "createdAt")
 SUMMARY_FIELDS = CASE_FIELDS + ("customItem22__c", "caseDescription")
@@ -105,12 +106,31 @@ def authorize(client_id):
 
 
 
-def login():
-    client_id = input("Client ID: ").strip()
-    client_secret = getpass.getpass("Client Secret（输入时不显示）: ").strip()
+def saved_client(store):
+    entry = store.get_password(CREDENTIAL_SERVICE, CLIENT_CREDENTIAL_ENTRY)
+    if not entry:
+        return None
+    try:
+        data = json.loads(entry)
+        client_id, client_secret = data['client_id'], data['client_secret']
+        if not isinstance(client_id, str) or not client_id.strip() or not isinstance(client_secret, str) or not client_secret.strip():
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise RuntimeError('已保存的应用凭据无效，请用 --login --replace-client 重新输入。') from None
+    return client_id, client_secret
+
+
+def login(save_client=False, replace_client=False):
+    store = credential_store()
+    previous = None if replace_client else saved_client(store)
+    if previous:
+        client_id, client_secret = previous
+        print('正在使用Windows凭据管理器中已保存的应用凭据；更换应用请用 --login --replace-client。')
+    else:
+        client_id = input("Client ID: ").strip()
+        client_secret = getpass.getpass("Client Secret（输入时不显示）: ").strip()
     if not client_id or not client_secret:
         raise RuntimeError("Client ID 和 Client Secret 都需要填写。")
-    store = credential_store()
     code = authorize(client_id)
     response = requests.post(
         TOKEN_URL,
@@ -139,6 +159,16 @@ def login():
         "token": token,
         "expires_at": time.time() + lifetime,
     }))
+    if save_client or replace_client:
+        try:
+            store.set_password(CREDENTIAL_SERVICE, CLIENT_CREDENTIAL_ENTRY, json.dumps({
+                'client_id': client_id, 'client_secret': client_secret,
+            }))
+        except Exception:
+            raise RuntimeError('CRM已授权，但应用凭据未保存成功；请检查Windows凭据管理器后重试 --login --save-client。') from None
+        print('应用凭据已保存到Windows凭据管理器，下次 --login 无需重复输入。')
+    elif not previous:
+        print('本次未保存应用凭据；如需下次免输入，请使用 --login --save-client。')
     print("CRM 授权成功，可以开始调用 MCP 工具。")
 
 
@@ -432,9 +462,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--login", action="store_true", help="浏览器授权并保存短期 Token")
+    mode.add_argument("--clear-client", action="store_true", help="删除保存的Client ID/Secret，不删除有效Token")
     mode.add_argument("--clear-token", action="store_true", help="删除本机保存的 Token")
+    remember = parser.add_mutually_exclusive_group()
+    remember.add_argument('--save-client', action='store_true', help='授权成功后将应用ID和Secret保存到Windows凭据管理器')
+    remember.add_argument('--replace-client', action='store_true', help='重新输入应用ID和Secret，授权成功后替换保存项')
     parser.add_argument("--aftersales-type-ids", help="管理员确认的售后业务类型 ID，以逗号分隔")
     args = parser.parse_args()
+    if (args.save_client or args.replace_client) and not args.login:
+        parser.error('--save-client/--replace-client 需要与 --login 一起使用')
     if args.aftersales_type_ids:
         keys = [numeric_id(item.strip()) for item in args.aftersales_type_ids.split(",")]
         if not all(key and key != "0" for key in keys):
@@ -442,7 +478,12 @@ def main():
         AFTERSALES_TYPE_IDS = tuple(dict.fromkeys(keys))
     try:
         if args.login:
-            login()
+            login(save_client=args.save_client, replace_client=args.replace_client)
+        elif args.clear_client:
+            store = credential_store()
+            if store.get_password(CREDENTIAL_SERVICE, CLIENT_CREDENTIAL_ENTRY) is not None:
+                store.delete_password(CREDENTIAL_SERVICE, CLIENT_CREDENTIAL_ENTRY)
+            print('已删除保存的应用凭据；现有Token保留。')
         elif args.clear_token:
             store = credential_store()
             if store.get_password(CREDENTIAL_SERVICE, CREDENTIAL_ENTRY) is not None:

@@ -41,6 +41,30 @@ python app.py --no-browser
 
 当前最多2个CRM请求并行，单次MCP调用75秒超时。查询过程中按钮显示等待；连接、授权或AI失败会给出提示。MCP只开放上表3个工具，未向模型提供任意SQL、写入或删除能力。
 
+## 避免每次输入Client ID和Secret（1.13.3）
+
+第一次在Windows终端运行：
+
+```text
+python crm_service_mcp.py --login --save-client
+```
+
+只需输入一次应用Client ID和Client Secret，并在浏览器完成授权。只有成功取得Token后，应用凭据才会保存到当前Windows用户的凭据管理器，和Token使用不同条目。ID和Secret不会写入工程文件、环境变量、命令参数或GitHub。未加 `--save-client` 的首次登录保持只保存Token的行为。
+
+以后Token到期，执行下面的命令即可复用应用凭据，不再提示输入长ID和Secret：
+
+```text
+python crm_service_mcp.py --login
+```
+
+销售易要求的浏览器登录/授权仍需完成；本功能不会绕过OAuth，也没有新增自动刷新Token。此前的8765回调端口要求、同一Windows用户和同一MCP Python要求保持一致。
+
+更换Client ID或Secret：`python crm_service_mcp.py --login --replace-client`。程序重新提示输入，只有新授权成功后才替换原保存项，失败时保留旧应用凭据。
+
+删除保存的应用凭据：`python crm_service_mcp.py --clear-client`，有效Token保留。删除Token使用原 `--clear-token`；如需清除两者，分别运行两条命令。共享Windows账号的人可能使用同一凭据，因此请以你实际使用的独立Windows账号保存。
+
+如果当前命令停在 `Client ID:` 输入提示，可先按Ctrl+C退出，更新代码后再执行带 `--save-client` 的新命令。现有版本不支持该参数时需要先更新到1.13.3。
+
 ## 登录与故障诊断（1.13.2）
 
 网页管理员登录只控制入口访问。销售易OAuth授权是另一件事，目前在运行网页的Windows电脑上执行 `python crm_service_mcp.py --login` 完成，网页没有内嵌CRM授权界面。命令要求的Client ID/Client Secret是销售易开放平台应用凭据，不是CRM账号密码；这些不需要配入网页环境变量，Token由Windows凭据管理器保存。授权和网页须使用同一Windows用户、同一MCP Python。

@@ -1,6 +1,10 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.2
+AOI DATAS · 岳一科技数据资产中枢 V1.13.3
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.3 CRM应用凭据免重复输入
+- 首次--login --save-client，授权成功后保存到Windows凭据管理器。
+- 以后--login自动读取，仍需浏览器OAuth授权；支持更换和删除应用凭据。
 
 1.13.2 CRM故障诊断
 - 修复通用提示掩盖具体MCP错误；新增python diagnose_crm.py本机检查。
