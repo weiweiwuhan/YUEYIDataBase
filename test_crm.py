@@ -51,8 +51,7 @@ class CRMTests(unittest.TestCase):
         self.assertEqual(result['mode'],'unsupported');self.assertFalse(self.calls)
 
     def test_invalid_conditions_before_tool_execution(self):
-        for payload in ({'question':'查工单','mode':'customer'}, {'question':'查看售后'},
-                        {'question':'x','mode':'month','month':'2026-13'},
+        for payload in ({'question':'x','mode':'month','month':'2026-13'},
                         {'question':'x','mode':'month','month':'2026-11','before_id':"1 or 1=1"},
                         {'question':'x','mode':'delete'}):
             with self.subTest(payload=payload),self.assertRaises(ValueError):self.service.query(ADMIN,payload)
@@ -75,6 +74,12 @@ class CRMTests(unittest.TestCase):
             self.service.generate=lambda m:'{"mode":"delete","month":"2026-11"}'
             self.service.query(ADMIN,{'question':'查2026年11月售后'})
         self.assertEqual(self.calls[0][0],'list_monthly_cases')
+
+    def test_type_discovery_is_admin_only(self):
+        with self.assertRaises(PermissionError):self.service.types({'role':'editor'})
+        self.assertFalse(self.calls)
+        self.service.types(ADMIN)
+        self.assertEqual(self.calls,[('list_case_types',{})])
 
     def test_arbitrary_mcp_tool_rejected(self):
         import asyncio

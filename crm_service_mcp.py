@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.13.7"
+MCP_SCRIPT_VERSION = "1.14.0"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -358,33 +358,80 @@ def query(object_name, fields, conditions=(), limit=100):
     return rows
 
 
+def option_names(value):
+    """Read only explicit numeric option IDs and their supplied labels."""
+    if isinstance(value, dict) and any(numeric_id(value.get(k)) is not None for k in ('id','value','entityTypeId')):
+        entries = [value]
+    elif isinstance(value, dict):
+        entries = [({'id': key, 'name': label} if isinstance(label, str) else dict(label, id=label.get('id', key)))
+                   for key, label in value.items() if isinstance(label, (str, dict))]
+    else:
+        entries = value if isinstance(value, list) else []
+    result = {}
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        key = next((numeric_id(item.get(k)) for k in ('id','value','entityTypeId','code') if numeric_id(item.get(k)) is not None), None)
+        label = next((item.get(k) for k in ('label','name','displayName','text') if isinstance(item.get(k), str) and item[k].strip()), None)
+        if key and label:
+            result[key] = label.strip()
+    return result
+
+
 def case_metadata():
     payload = crm_get("/rest/data/v2.0/xobjects/serviceCase/description")
-    schema = payload.get("data")
-    if not isinstance(schema, dict) or not isinstance(schema.get("fields"), list):
+    containers = [payload]
+    for _ in range(2):
+        for container in list(containers):
+            for key in ('data', 'result', 'schema', 'description'):
+                child = container.get(key)
+                if isinstance(child, dict) and not any(child is known for known in containers):
+                    containers.append(child)
+    schemas = [item for item in containers if isinstance(item.get('fields'), list)]
+    if not schemas:
         raise RuntimeError("没有读到服务工单的字段定义。")
+    types, statuses = {}, {}
+    for container in containers:
+        for key, value in container.items():
+            if key.replace('_','').casefold() in ('entitytypes','businesstypes','recordtypes'):
+                types.update(option_names(value))
+    for schema in schemas:
+        for field in schema['fields']:
+            if not isinstance(field, dict):
+                continue
+            field_key = next((field.get(k) for k in ('propertyname','apiKey','apikey','apiName','name') if isinstance(field.get(k),str)), '')
+            if field_key not in ('caseStatus','entityType'):
+                continue
+            target = types if field_key == 'entityType' else statuses
+            for key, value in field.items():
+                if key.replace('_','').casefold() in ('selectitem','selectitems','options','picklistvalues','enumvalues'):
+                    target.update(option_names(value))
+    if not types:
+        # Some tenants omit enum metadata but return reference names in records.
+        # This is a bounded discovery sample, never a full count or title-based guess.
+        rows = query('serviceCase', ('id','entityType'), limit=50)
+        for row in rows:
+            value = row.get('entityType')
+            key = numeric_id(value) or (numeric_id(value.get('value')) if isinstance(value, dict) else None)
+            if not key:
+                continue
+            label = None
+            if isinstance(value, dict):
+                label = next((value.get(k) for k in ('name','label','displayName') if isinstance(value.get(k),str) and value[k].strip()), None)
+            if label:
+                types[key] = label.strip()
+            else:
+                types.setdefault(key, '未命名类型（ID:' + key + '）')
+    return types, statuses
 
-    type_names = {}
-    options = {}
-    for item in schema.get("entityTypes") or payload.get("entityTypes") or []:
-        if isinstance(item, dict):
-            key = numeric_id(item.get("id"))
-            if key and item.get("name"):
-                type_names[key] = str(item["name"])
-    for field in schema["fields"]:
-        if not isinstance(field, dict):
-            continue
-        field_key = field.get("propertyname") or field.get("apiKey") or field.get("apikey")
-        if field_key not in {"caseStatus", "entityType"}:
-            continue
-        options[field_key] = {
-            key: str(item["label"])
-            for item in field.get("selectitem") or []
-            if isinstance(item, dict) and (key := numeric_id(item.get("value"))) is not None
-            and item.get("label")
-        }
-    type_names.update(options.get("entityType", {}))
-    return type_names, options.get("caseStatus", {})
+
+@mcp.tool(annotations=READ_ONLY)
+def list_case_types() -> dict[str, Any]:
+    """读取工单业务类型供管理员确认。名称缺失时显示实际观察到的ID，不推断售后分类。"""
+    types, _ = case_metadata()
+    return {'业务类型': [{'id': key, 'name': label, '接口提供名称': not label.startswith('未命名类型（ID:')}
+                      for key, label in sorted(types.items(), key=lambda item:int(item[0]))],
+            '范围说明': '来自字段元数据；类型元数据缺失时补充最近50条工单实际返回的类型ID/名称，可能不包含所有历史类型。'}
 
 
 def month_filters(month):
@@ -397,9 +444,14 @@ def month_filters(month):
             f"createdAt < {int(stop.timestamp() * 1000)}"]
 
 
-def month_scope(month, case_type, type_names):
-    conditions = month_filters(month)
+def type_scope(case_type, type_names):
+    conditions = []
     case_type = case_type.strip()
+    if case_type.startswith('ID:'):
+        key = numeric_id(case_type[3:])
+        if not key or key == '0':
+            raise ValueError('业务类型ID须为正整数')
+        return conditions + [f'entityType in ({key})'], [type_names.get(key, '管理员指定类型ID ' + key)]
     if case_type == "全部服务工单":
         return conditions, ["全部服务工单"]
     if case_type == "售后" and AFTERSALES_TYPE_IDS:
@@ -412,6 +464,13 @@ def month_scope(month, case_type, type_names):
         return None, sorted(set(type_names.values()))
     conditions.append(f"entityType in ({','.join(selected)})")
     return conditions, sorted(set(selected.values()))
+
+
+
+def month_scope(month, case_type, type_names):
+    dates = month_filters(month)
+    conditions, labels = type_scope(case_type, type_names)
+    return (dates + conditions if conditions is not None else None), labels
 
 
 def resolve_customer(customer_name):
@@ -521,9 +580,21 @@ def list_monthly_cases(
     conditions, labels = month_scope(month, case_type, types)
     if conditions is None:
         return {"需要确认业务类型": True, "可选业务类型": labels,
-                "说明": "未找到符合口径的业务类型。请确认 CRM 里的业务类型全称；若接口未返回选项，可在本机用 --aftersales-type-ids 配置管理员确认的类型 ID。"}
+                "说明": "未找到符合口径的业务类型。请确认 CRM 里的业务类型全称；可在网页点击读取业务类型，选择在CRM中确认的类型ID；也可用 --aftersales-type-ids 配置管理员确认的ID。"}
     result = case_page(conditions, before_id, page_size, types, statuses)
     return {"月份": month, "业务类型口径": labels, **result}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def list_recent_cases(case_type: str = "全部服务工单", page_size: int = 20, before_id: str | None = None) -> dict[str, Any]:
+    """不限定月份查询工单，按内部ID降序分页。只代表返回的记录，不是全历史汇总。"""
+    types, statuses = case_metadata()
+    conditions, labels = type_scope(case_type, types)
+    if conditions is None:
+        return {"需要确认业务类型": True, "可选业务类型": labels,
+                "说明": "请选择CRM业务类型全称或管理员已确认的ID。"}
+    result = case_page(conditions, before_id, page_size, types, statuses)
+    return {"业务类型口径": labels, "日期口径": "不限定创建时间，按内部ID降序分页", "样本说明": "仅针对本次返回记录，不是全历史统计", **result}
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -533,7 +604,7 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
     conditions, labels = month_scope(month, case_type, types)
     if conditions is None:
         return {"需要确认业务类型": True, "可选业务类型": labels,
-                "说明": "未找到符合口径的业务类型。请确认 CRM 里的业务类型全称；若接口未返回选项，可在本机用 --aftersales-type-ids 配置管理员确认的类型 ID。"}
+                "说明": "未找到符合口径的业务类型。请确认 CRM 里的业务类型全称；可在网页点击读取业务类型，选择在CRM中确认的类型ID；也可用 --aftersales-type-ids 配置管理员确认的ID。"}
 
     counts_by_type, counts_by_status, counts_by_title = Counter(), Counter(), Counter()
     samples = []

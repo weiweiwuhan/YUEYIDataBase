@@ -1,6 +1,11 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.7
+AOI DATAS · 岳一科技数据资产中枢 V1.14.0
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.14.0 CRM自然语言任务规划
+- 直接问能力、查询未限定日期的工单，结合上下文追问，最多3步跨月对比。
+- 改善业务类型解析，支持读取和选择已确认类型ID；高级筛选可选，入口说明精简。
+- 更新完整代码后重启、Ctrl+F5；有效授权保留，具体说明见CRM_SETUP.md。
 
 1.13.7 本机Secret可见输入
 - --login --replace-client --show-secret可在输入时核对Client Secret。
