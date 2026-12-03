@@ -16,6 +16,7 @@ for name in ('mcp','requests','keyring'):
 try:
     with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
         server=runpy.run_path(sys.argv[1],run_name='crm_diagnostic_probe')
+        result['script_version']=server.get('MCP_SCRIPT_VERSION','未标注')
         server['load_token']()
         result['authorization']='valid'
         if sys.argv[2]=='1':
@@ -47,6 +48,7 @@ def main(argv=None):
         print(explain_failure(exc));return 1
     except (ValueError,IndexError):
         print('MCP Python无法完成诊断，请检查解释器及依赖；未输出子进程原始内容以避免泄露凭据。');return 1
+    print('MCP脚本版本：'+str(data.get('script_version','未标注')))
     print('MCP运行平台：'+str(data['platform']))
     for name,present in data['dependencies'].items():
         print(name+'：'+('已安装' if present else '缺失，请用MCP Python安装 requirements-crm.txt'))

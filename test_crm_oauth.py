@@ -76,3 +76,36 @@ class OAuthResponseTests(unittest.TestCase):
     def test_string_result_is_never_guessed_to_be_token(self):
         with self.assertRaises(RuntimeError) as caught:self.exchange({'result':'sensitive-raw-value'})
         self.assertNotIn('sensitive-raw-value',str(caught.exception))
+
+    def test_shape_reveals_unknown_field_names_and_types_without_values(self):
+        import json
+        shape=json.loads(self.server.oauth_shape({'result':{'error_msg':'PRIVATE-CONTENT','statusCode':100,'accessToken':'PRIVATE-TOKEN'}}))
+        fields=shape['fields']['result']['fields']
+        self.assertEqual(fields['error_msg']['type'],'string')
+        self.assertEqual(fields['statusCode']['type'],'number')
+        text=json.dumps(shape)
+        self.assertNotIn('PRIVATE-CONTENT',text);self.assertNotIn('PRIVATE-TOKEN',text)
+
+    def test_shape_distinguishes_array_and_encoded_json_without_values(self):
+        import json
+        for result in ([{'fieldName':'PRIVATE-CONTENT'}],json.dumps({'fieldName':'PRIVATE-CONTENT'}),'PRIVATE-CONTENT',None):
+            text=self.server.oauth_shape({'result':result})
+            self.assertNotIn('PRIVATE-CONTENT',text)
+        self.assertIn('array',self.server.oauth_shape({'result':[]}))
+        self.assertIn('json',self.server.oauth_shape({'result':json.dumps({'fieldName':'PRIVATE-CONTENT'})}))
+
+    def test_shape_is_bounded_and_masks_credential_keys(self):
+        text=self.server.oauth_shape({'sensitiveClientId':{'a':'b'}},('sensitiveClientId',))
+        self.assertNotIn('sensitiveClientId',text)
+        data={}
+        for _ in range(100):data={'result':data}
+        self.assertLess(len(self.server.oauth_shape(data)),2000)
+
+    def test_cli_version_does_not_access_credentials(self):
+        import contextlib,io
+        from unittest.mock import patch
+        output=io.StringIO()
+        with patch('sys.argv',['crm_service_mcp.py','--version']),patch.object(self.server,'credential_store') as vault,contextlib.redirect_stdout(output),self.assertRaises(SystemExit) as caught:
+            self.server.main()
+        self.assertEqual(caught.exception.code,0);vault.assert_not_called()
+        self.assertIn(self.server.MCP_SCRIPT_VERSION,output.getvalue());self.assertIn('crm_service_mcp.py',output.getvalue())

@@ -1,6 +1,10 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.5
+AOI DATAS · 岳一科技数据资产中枢 V1.13.6
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.6 OAuth结构诊断
+- --version核实实际脚本版本与路径；失败时显示字段/类型结构，不打印值。
+- 用于定位新版仍无法取得Token的问题，不将云端模拟测试当作真实授权成功。
 
 1.13.5 OAuth result包装兼容
 - 支持result/data及包装内JSON字符串，修复仅检查顶层Token的问题。

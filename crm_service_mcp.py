@@ -6,6 +6,8 @@ import math
 import os
 import re
 import secrets
+import sys
+from pathlib import Path
 import time
 import webbrowser
 from collections import Counter
@@ -18,6 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+MCP_SCRIPT_VERSION = "1.13.6"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -138,18 +141,53 @@ def oauth_layers(payload):
             if isinstance(child, str) and len(child) <= 128000:
                 try:
                     child = json.loads(child)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
             if isinstance(child, dict):
                 pending.append((path + key + '.', child, parents + [node]))
     return layers
+
+
+def oauth_shape(payload, hidden=()):
+    """Bounded field/type diagnostics. No scalar values or raw response text."""
+    remaining = [80]
+    def walk(value, depth=0):
+        remaining[0] -= 1
+        if remaining[0] < 0 or depth > 5:
+            return {'type': 'truncated'}
+        if isinstance(value, dict):
+            fields = {}
+            for key, child in list(value.items())[:20]:
+                label = key if isinstance(key, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,47}', key) else '[field]'
+                if any(isinstance(secret, str) and secret and secret in label for secret in hidden):
+                    label = '[hidden-field]'
+                fields[label] = walk(child, depth + 1)
+            return {'type': 'object', 'fields': fields}
+        if isinstance(value, list):
+            return {'type': 'array', 'items': [walk(child, depth + 1) for child in value[:2]]}
+        if isinstance(value, str):
+            result = {'type': 'string'}
+            if len(value) <= 128000:
+                try:
+                    decoded = json.loads(value)
+                except (ValueError, RecursionError):
+                    decoded = None
+                if isinstance(decoded, (dict, list)):
+                    result['json'] = walk(decoded, depth + 1)
+            return result
+        return {'type': 'null' if value is None else 'boolean' if isinstance(value, bool) else 'number' if isinstance(value, (int,float)) else 'other'}
+    return json.dumps(walk(payload), ensure_ascii=False, separators=(',', ':'))
+
+
+def installation_info():
+    return f'CRM MCP {MCP_SCRIPT_VERSION}\n脚本：{Path(__file__).resolve()}\nPython：{sys.executable}'
 
 def oauth_error(response, payload, hidden=()):
     """Only selected error fields are reported; never dump the OAuth payload."""
     secrets_to_hide = list(hidden)
     layers = oauth_layers(payload)
     for _, node, _ in layers:
-        secrets_to_hide += [node.get(k) for k in ('access_token', 'refresh_token', 'client_secret', 'client_id')]
+        secrets_to_hide += [node.get(k) for k in ('access_token', 'refresh_token', 'client_secret', 'client_id', 'accessToken', 'refreshToken', 'clientSecret', 'clientId', 'token')]
     def redact(value):
         text = str(value)
         for secret in secrets_to_hide:
@@ -161,7 +199,7 @@ def oauth_error(response, payload, hidden=()):
     parts = [f'换 Token 失败，HTTP {response.status_code}。']
     if not isinstance(payload, dict):
         return ''.join(parts) + '响应不是JSON对象，未显示响应正文。请检查销售易接口或网络代理。'
-    fields = ('error', 'error_description', 'errorCode', 'errcode', 'code', 'msg', 'message')
+    fields = ('error', 'error_description', 'errorCode', 'errcode', 'code', 'msg', 'message', 'error_code', 'error_msg', 'error_message', 'errorMessage', 'errorMsg')
     diagnostics = []
     known = []
     details = []
@@ -177,6 +215,7 @@ def oauth_error(response, payload, hidden=()):
     else:
         parts.append('响应未提供唯一有效的access_token。')
     parts.append('已识别字段：' + (', '.join(known[:40]) or '无') + '。')
+    parts.append('响应结构（仅字段与类型）：' + oauth_shape(payload, secrets_to_hide) + '。')
     details = ' '.join(details)
     if any(x in details for x in ('invalid_client','bad client','client authentication','client secret')):
         parts.append('请核对同一开放平台应用的Client ID和Secret；更换已保存凭据使用 --login --replace-client。')
@@ -539,6 +578,7 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
 def main():
     global AFTERSALES_TYPE_IDS
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=installation_info())
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--login", action="store_true", help="浏览器授权并保存短期 Token")
     mode.add_argument("--clear-client", action="store_true", help="删除保存的Client ID/Secret，不删除有效Token")
@@ -557,6 +597,7 @@ def main():
         AFTERSALES_TYPE_IDS = tuple(dict.fromkeys(keys))
     try:
         if args.login:
+            print(installation_info())
             login(save_client=args.save_client, replace_client=args.replace_client)
         elif args.clear_client:
             store = credential_store()
