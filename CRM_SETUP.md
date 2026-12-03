@@ -65,9 +65,17 @@ python crm_service_mcp.py --login
 
 如果当前命令停在 `Client ID:` 输入提示，可先按Ctrl+C退出，更新代码后再执行带 `--save-client` 的新命令。现有版本不支持该参数时需要先更新到1.13.3。
 
+## result外层包装与浏览器回调（1.13.5）
+
+当终端显示“HTTP 200，已识别字段：result”时，旧版本只查找顶层 `access_token`，没有继续读取外层包装。本版本兼容顶层OAuth字段、`result`/`data`对象以及包装内的JSON字符串，最多解包3层；Token与有效 `expires_in` 校验通过后才保存。若过期时间位于同一路径的父对象，也会读取明确返回的值，不推测默认时长。
+
+包装中如果是OAuth业务错误，仍按失败处理并输出脱敏原因，不将包装字符串本身当作Token。歧义的多个Token、错误标志、空Token或无效过期时间均不会覆盖已有凭据。
+
+浏览器回调页现在使用中文提示“已收到销售易授权码，请返回Python终端查看换取Token的结果”。该页面只代表授权码回调完成；应以终端“CRM授权成功”为最终结果。首次保存应用凭据仍执行 `python crm_service_mcp.py --login --save-client`；已有保存项则执行 `--login`。
+
 ## 换Token提示HTTP 200但失败（1.13.4）
 
-HTTP成功不等于OAuth授权成功。对照已成功的独立脚本，本版本使用相同的授权地址、表单参数、回调地址和 `requests.Session` 换Token；仍要求响应顶层有有效 `access_token` 和正数 `expires_in`，不会猜测Token或过期时间。
+HTTP成功不等于OAuth授权成功。对照已成功的独立脚本，本版本使用相同的授权地址、表单参数、回调地址和 `requests.Session` 换Token；要求响应中有有效 `access_token` 和正数 `expires_in`；1.13.5起也支持上述包装结构，不会猜测Token或过期时间。
 
 授权失败时，命令会显示经过脱敏的 `error`、`error_description`、`errorCode`、`errcode`、`code`、`msg` 等业务错误字段及已识别字段名，隐藏Client ID、Secret、授权码及Token，不输出整个响应。
 

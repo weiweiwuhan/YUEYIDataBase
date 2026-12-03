@@ -1,6 +1,10 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.4
+AOI DATAS · 岳一科技数据资产中枢 V1.13.5
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.5 OAuth result包装兼容
+- 支持result/data及包装内JSON字符串，修复仅检查顶层Token的问题。
+- 浏览器回调中文提示返回终端确认最终结果，错误响应不覆盖现有凭据。
 
 1.13.4 OAuth换Token诊断
 - 对齐成功参考脚本的换Token请求，HTTP 200失败时显示脱敏业务错误。

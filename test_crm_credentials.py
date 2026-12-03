@@ -63,3 +63,19 @@ class RememberClientTests(unittest.TestCase):
         for flag in ('--save-client','--replace-client'):
             with self.subTest(flag=flag),patch('sys.argv',['crm_service_mcp.py',flag]),contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
                 self.server.main()
+
+    def test_wrapped_result_saves_only_actual_token_and_expiry(self):
+        self.response=SimpleNamespace(ok=True,status_code=200,json=lambda:{'result':{'access_token':'TOKEN-TEST-ONLY','expires_in':3600}})
+        self.login(save=True)
+        record=json.loads(self.entries[self.server.CREDENTIAL_ENTRY])
+        self.assertEqual(record['token'],'TOKEN-TEST-ONLY')
+        self.assertGreater(record['expires_at'],0)
+        self.assertIn(self.server.CLIENT_CREDENTIAL_ENTRY,self.entries)
+
+    def test_wrapped_oauth_error_does_not_overwrite_saved_credentials(self):
+        old=json.dumps({'client_id':'old-client','client_secret':'old-test-secret'})
+        self.entries.update({self.server.CLIENT_CREDENTIAL_ENTRY:old,self.server.CREDENTIAL_ENTRY:'old-valid-token-record'})
+        self.response=SimpleNamespace(ok=True,status_code=200,json=lambda:{'result':{'error':'invalid_client'}})
+        with self.assertRaisesRegex(RuntimeError,'invalid_client'):self.login(replace=True)
+        self.assertEqual(self.entries[self.server.CLIENT_CREDENTIAL_ENTRY],old)
+        self.assertEqual(self.entries[self.server.CREDENTIAL_ENTRY],'old-valid-token-record')

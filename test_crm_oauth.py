@@ -50,3 +50,29 @@ class OAuthResponseTests(unittest.TestCase):
         for expiry in (None,0,-1,'nan','inf',True):
             with self.subTest(expiry=expiry),self.assertRaises(RuntimeError):self.exchange({'access_token':'test-token','expires_in':expiry})
         with self.assertRaises(RuntimeError):self.exchange({'access_token':'test-token','expires_in':3600,'error':'invalid_grant'})
+
+    def test_result_wrapper_and_json_encoded_wrapper(self):
+        import json
+        token={'access_token':'wrapped-test-token','expires_in':3600}
+        for wrapper in ({'result':token},{'result':json.dumps(token)},{'result':{'data':token}},{'data':token}):
+            with self.subTest(wrapper=wrapper):
+                self.assertEqual(self.exchange(wrapper),('wrapped-test-token',3600))
+
+    def test_expiry_in_parent_wrapper_is_read_without_guessing(self):
+        self.assertEqual(self.exchange({'expires_in':3600,'result':{'access_token':'wrapped-test-token'}}),('wrapped-test-token',3600))
+        with self.assertRaisesRegex(RuntimeError,'expires_in'):
+            self.exchange({'result':{'access_token':'wrapped-test-token'}})
+
+    def test_nested_business_error_is_reported_and_secrets_hidden(self):
+        with self.assertRaisesRegex(RuntimeError,'result.error: invalid_client') as caught:
+            self.exchange({'result':{'error':'invalid_client','error_description':'test-client-secret+/=','refresh_token':'hidden-refresh'}})
+        self.assertNotIn('test-client-secret',str(caught.exception));self.assertNotIn('hidden-refresh',str(caught.exception))
+
+    def test_wrapper_error_and_ambiguous_tokens_are_rejected(self):
+        token={'access_token':'wrapped-test-token','expires_in':3600}
+        for payload in ({'error':'invalid_grant','result':token},{'success':False,'result':token},{'result':token,'data':token}):
+            with self.subTest(payload=payload),self.assertRaises(RuntimeError):self.exchange(payload)
+
+    def test_string_result_is_never_guessed_to_be_token(self):
+        with self.assertRaises(RuntimeError) as caught:self.exchange({'result':'sensitive-raw-value'})
+        self.assertNotIn('sensitive-raw-value',str(caught.exception))

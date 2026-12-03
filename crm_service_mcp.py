@@ -73,7 +73,7 @@ def authorize(client_id):
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(b"Authorization received. Return to your Python console.")
+            self.wfile.write("已收到销售易授权码。请返回 Python 终端查看换取 Token 的结果；本页面不代表授权已完成。".encode("utf-8"))
 
     params = {
         "response_type": "code",
@@ -121,12 +121,35 @@ def saved_client(store):
 
 
 
+
+def oauth_layers(payload):
+    """Inspect only bounded, known OAuth envelopes; never interpret a raw string as a token."""
+    if not isinstance(payload, dict):
+        return []
+    pending = [('', payload, [])]
+    layers = []
+    while pending:
+        path, node, parents = pending.pop(0)
+        layers.append((path, node, parents))
+        if len(parents) >= 3:
+            continue
+        for key in ('result', 'data'):
+            child = node.get(key)
+            if isinstance(child, str) and len(child) <= 128000:
+                try:
+                    child = json.loads(child)
+                except ValueError:
+                    continue
+            if isinstance(child, dict):
+                pending.append((path + key + '.', child, parents + [node]))
+    return layers
+
 def oauth_error(response, payload, hidden=()):
     """Only selected error fields are reported; never dump the OAuth payload."""
     secrets_to_hide = list(hidden)
-    if isinstance(payload, dict):
-        secrets_to_hide += [payload.get(k) for k in ('access_token', 'refresh_token', 'client_secret', 'client_id', 'code')
-                           if k != 'code']
+    layers = oauth_layers(payload)
+    for _, node, _ in layers:
+        secrets_to_hide += [node.get(k) for k in ('access_token', 'refresh_token', 'client_secret', 'client_id')]
     def redact(value):
         text = str(value)
         for secret in secrets_to_hide:
@@ -140,17 +163,21 @@ def oauth_error(response, payload, hidden=()):
         return ''.join(parts) + '响应不是JSON对象，未显示响应正文。请检查销售易接口或网络代理。'
     fields = ('error', 'error_description', 'errorCode', 'errcode', 'code', 'msg', 'message')
     diagnostics = []
-    for key in fields:
-        value = payload.get(key)
-        if isinstance(value, (str, int)) and not isinstance(value, bool):
-            diagnostics.append(key + ': ' + redact(value))
+    known = []
+    details = []
+    for prefix, node, _ in layers:
+        for key in fields:
+            value = node.get(key)
+            if isinstance(value, (str, int)) and not isinstance(value, bool):
+                diagnostics.append(prefix + key + ': ' + redact(value))
+                details.append(str(value).lower())
+        known.extend(prefix + key for key in ('access_token','expires_in','token_type','instance_uri','data','result',*fields) if key in node)
     if diagnostics:
-        parts.append('业务响应：' + '；'.join(diagnostics) + '。')
+        parts.append('业务响应：' + '；'.join(diagnostics[:16]) + '。')
     else:
-        parts.append('响应未提供有效access_token。')
-    known = [key for key in ('access_token','expires_in','token_type','instance_uri','data','result',*fields) if key in payload]
-    parts.append('已识别字段：' + (', '.join(known) or '无') + '。')
-    details = ' '.join(str(payload.get(k, '')) for k in fields).lower()
+        parts.append('响应未提供唯一有效的access_token。')
+    parts.append('已识别字段：' + (', '.join(known[:40]) or '无') + '。')
+    details = ' '.join(details)
     if any(x in details for x in ('invalid_client','bad client','client authentication','client secret')):
         parts.append('请核对同一开放平台应用的Client ID和Secret；更换已保存凭据使用 --login --replace-client。')
     elif 'redirect' in details:
@@ -171,18 +198,24 @@ def exchange_token(session, client_id, client_secret, code):
         payload = response.json()
     except ValueError:
         payload = None
-    token = payload.get('access_token') if isinstance(payload, dict) else None
-    # HTTP 200 can still contain an OAuth business error. Never save it as a token.
-    if (not response.ok or not isinstance(token, str) or not token.strip()
-            or payload.get('error') not in (None, '', False)):
+    layers = oauth_layers(payload)
+    candidates = [(node, parents) for _, node, parents in layers
+                  if isinstance(node.get('access_token'), str) and node['access_token'].strip()]
+    # A wrapper may carry the business error even when a child contains a token.
+    failed = any(node.get('error') not in (None, '', False) or node.get('success') is False
+                 for _, node, _ in layers)
+    if not response.ok or failed or len(candidates) != 1:
         raise RuntimeError(oauth_error(response, payload, (client_id, client_secret, code)))
+    node, parents = candidates[0]
+    expiry_node = next((item for item in [node, *reversed(parents)] if 'expires_in' in item), {})
     try:
-        lifetime = float(payload['expires_in'])
+        lifetime = float(expiry_node['expires_in'])
     except (KeyError, TypeError, ValueError):
         raise RuntimeError('Token响应缺少有效expires_in；未保存Token，请核对销售易返回的过期时间字段。') from None
-    if isinstance(payload['expires_in'], bool) or not math.isfinite(lifetime) or lifetime <= 0:
+    if isinstance(expiry_node['expires_in'], bool) or not math.isfinite(lifetime) or lifetime <= 0:
         raise RuntimeError('Token过期时间无效；未保存Token。')
-    return token, lifetime
+    return node['access_token'], lifetime
+
 
 def login(save_client=False, replace_client=False):
     store = credential_store()

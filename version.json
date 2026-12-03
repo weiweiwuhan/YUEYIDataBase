@@ -1,5 +1,5 @@
 {
-  "version": "1.13.4",
-  "updated_at": "2026-12-03T05:50:44+00:00",
-  "changes": "对齐参考脚本OAuth换Token流程，HTTP200业务失败显示脱敏错误与处理提示，严格校验Token和过期时间"
+  "version": "1.13.5",
+  "updated_at": "2026-12-03T05:58:33+00:00",
+  "changes": "修复OAuth换Token响应result/data包装解析，保留业务错误和有效过期时间校验，回调页提示以终端授权结果为准"
 }
