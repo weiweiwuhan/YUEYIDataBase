@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.18.0"
+MCP_SCRIPT_VERSION = "1.19.0"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -514,14 +514,10 @@ def enum_label(value, mapping):
 
 
 def case_date(value):
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
-        try:
-            return datetime.fromtimestamp(float(value) / 1000, tz=TZ).isoformat(timespec="seconds")
-        except (ValueError, OSError, OverflowError):
-            return str(value)
-    return str(value)
+    if value is None:return None
+    from crm_dates import date_iso
+    try:return date_iso(value)
+    except ValueError:return str(value)
 
 
 
@@ -725,7 +721,7 @@ def contract_page(month: str | None = None, customer_name: str = '', keyword: st
              '创建人':('创建人','创建者'),'负责人':('负责人','所有者'),'签约主体':('签约主体','签约方'),
              '币种':('币种','货币'),'订单状态':('订单状态','合同状态'),'业务员':('业务员','销售员','销售人员'),
              '机型':('机型','设备型号','机器型号'),'机器数量':('机器数量','设备数量','机器台数'),
-             '售前项目':('售前项目',),'修改时间':('最新修改日期','修改时间','最后修改时间')}
+             '售前项目':('售前项目',),'修改时间':('最新修改日期','修改时间','最后修改时间','修改日期')}
     by_label={}
     available=set()
     for field in schema['fields']:
@@ -766,7 +762,8 @@ def contract_page(month: str | None = None, customer_name: str = '', keyword: st
     cache_info={}
     if os.environ.get('AOI_CRM_CACHE_DIR'):
         from crm_order_cache import read
-        rows,cache_info=read(os.environ['AOI_CRM_CACHE_DIR'],load_token(),projection,fields.get('修改时间'),query,conditions,page_size+1,progress=progress)
+        try:rows,cache_info=read(os.environ['AOI_CRM_CACHE_DIR'],load_token(),projection,fields.get('修改时间'),query,conditions,page_size+1,progress=progress)
+        except ValueError as exc:return {'日期校验失败':True,'完整扫描':False,'说明':str(exc)}
     else:rows=query('order',projection,conditions,page_size+1)
     page=rows[:page_size]
     cursor=next_cursor(page,before_id) if len(rows)>page_size else None
@@ -774,15 +771,21 @@ def contract_page(month: str | None = None, customer_name: str = '', keyword: st
     records=[]
     dates=month_filters(month) if month else None
     from datetime import datetime as _dt
-    for row in page:
+    for raw_row in page:
+        from crm_dates import field_value
+        row={**raw_row,**{key:field_value(raw_row,key) for key in projection}}
         if period:
-            try:valid=period[0]<=float(row.get('createdAt'))<period[1]
+            try:
+                from crm_dates import date_ms
+                valid=period[0]<=date_ms(row.get('createdAt'))<period[1]
             except (ValueError,TypeError):valid=False
             if not valid:return {'日期校验失败':True,'完整扫描':False,'说明':'返回记录超出指定期间，已停止统计'}
         if dates:
             start=_dt.strptime(month,'%Y-%m').replace(tzinfo=TZ)
             end=start.replace(year=start.year+1,month=1) if start.month==12 else start.replace(month=start.month+1)
-            try:valid=start.timestamp()*1000<=float(row.get('createdAt'))<end.timestamp()*1000
+            try:
+                from crm_dates import date_ms
+                valid=start.timestamp()*1000<=date_ms(row.get('createdAt'))<end.timestamp()*1000
             except (ValueError,TypeError):valid=False
             if not valid:return {'日期校验失败':True,'完整扫描':False,'月份':month,'说明':'合同API返回了月份范围之外或无有效创建时间的记录，已停止展示，不把其他月份数据混入。'}
         record={'合同ID':numeric_id(row.get('id'))}

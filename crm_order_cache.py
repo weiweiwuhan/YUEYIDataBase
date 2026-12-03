@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from datetime import datetime,timezone,timedelta
+from crm_dates import date_ms,date_summary,field_value
 
 _MEMO={}
 
@@ -20,17 +20,19 @@ def matches(row, conditions):
         match=re.fullmatch(r'(\w+) (>=|<|=) (\d+)',condition)
         if match:
             field,op,value=match.groups()
-            actual=row.get(field)
-            if isinstance(actual,dict):actual=actual.get('id')
-            try:actual=int(actual);value=int(value)
-            except (ValueError,TypeError):
-                try:
-                    parsed=datetime.fromisoformat(str(actual));parsed=parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone(timedelta(hours=8)))
-                    actual=int(parsed.timestamp()*1000);value=int(value)
-                except (ValueError,TypeError,OverflowError):return False
+            actual=field_value(row,field)
+            # Epoch bounds identify date predicates. IDs must retain full integer precision.
+            if op in ('>=','<') and 100_000_000_000<=int(value)<=5_000_000_000_000 and field!='id':
+
+                if actual is None or actual=='':return False
+                actual=date_ms(actual);value=int(value)
+            else:
+                if isinstance(actual,dict):actual=actual.get('id')
+                try:actual=int(actual);value=int(value)
+                except (ValueError,TypeError):return False
             if not {'>=':actual>=value,'<':actual<value,'=':actual==value}[op]:return False
         elif (membership:=re.fullmatch(r'(\w+) in \(([0-9,]+)\)',condition)):
-            actual=row.get(membership[1]);actual=actual.get('id',actual.get('value')) if isinstance(actual,dict) else actual
+            actual=field_value(row,membership[1]);actual=actual.get('id',actual.get('value')) if isinstance(actual,dict) else actual
             if str(actual) not in membership[2].split(','):return False
         elif condition.startswith('(') and condition.endswith(')'):
             parts=condition[1:-1].split(' or ')
@@ -86,5 +88,12 @@ def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,ob
         except OSError:pass
         _MEMO[memo_key]=(rows,state)
     rows,state=_MEMO[memo_key]
+    date_fields=set()
+    for condition in conditions:
+        match=re.fullmatch(r'(\w+) (>=|<) (\d+)',condition)
+        if match and match[1]!='id' and 100_000_000_000<=int(match[3])<=5_000_000_000_000:date_fields.add(match[1])
+    diagnostics=[date_summary(rows,key) for key in sorted(date_fields)]
+    if any(d['无法解析数'] or (d['缺失数'] and object_name=='order') for d in diagnostics):
+        raise ValueError('缓存日期校验失败，不能把筛选失败当作零业绩。请运行 python diagnose_crm_data.py 查看安全的日期格式与年份分布。')
     selected=sorted((r for r in rows if matches(r,conditions)),key=lambda r:int(r['id']),reverse=True)
-    return selected[:limit],{'同步方式':state['mode'],'同步时间戳':state['sync'],'缓存记录数':len(rows),'删除及权限变更核对':'每24小时全量重建；当前授权变更会使用独立缓存'}
+    return selected[:limit],{'同步方式':state['mode'],'同步时间戳':state['sync'],'缓存记录数':len(rows),'日期校验':diagnostics,'筛选后记录数':len(selected),'删除及权限变更核对':'每24小时全量重建；当前授权变更会使用独立缓存'}

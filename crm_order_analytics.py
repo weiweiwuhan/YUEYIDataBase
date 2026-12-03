@@ -161,6 +161,7 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
             issues['分页游标无效'] += 1
             break
         cursor=next_id
+    if scanned==0:issues['未匹配原始订单，不能确认零业绩；需核对日期及查询范围']+=1
     cohort=[]
     for cid in {cid for _,cid in customer_counts}:
         purchases=[groups['客户'].get((str(y),'CNY',cid)) for y in range(start_year,end_year+1)]
@@ -195,15 +196,24 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
         value=groups['年度'].get((str(year),'CNY',str(year)),[0,Decimal(0)])[1]
         yearly.append({'年度':str(year),'币种':'CNY','已核实金额':str(value),'同比变化率':str((value-previous)/previous) if previous and complete and not issues else None})
         previous=value
+    monthly=[]
+    now=datetime.now(TZ)
+    for year in range(start_year,end_year+1):
+        for number in range(1,13):
+            label=f'{year:04d}-{number:02d}'
+            if month and label!=month:continue
+            group=groups['月份'].get((str(year),'CNY',label),[0,Decimal(0)])
+            future=(year,number)>(now.year,now.month)
+            monthly.append({'月份':label,'币种':'CNY','有效订单数':group[0] if scanned and not future else None,'金额':str(group[1]) if scanned and not future else None,'状态':'尚未到月' if future else '未匹配原始数据，待核对' if not scanned else '已核实' if complete and not issues else '仅已核实小计，非完整业绩'})
     return {'来源对象':'order','期间':month or f'{start_year}至{end_year}',
             '缓存状态':result.get('缓存状态',{}),'统计口径':'北京时间创建期间内、审批通过且未取消的订单/合同金额；非回款或会计收入。未标币种按用户确认的CNY。',
-            '年度扫描覆盖':[{'年度':str(y),'已扫描原始订单数':coverage[str(y)],'原始下单客户数':len(raw_customers[str(y)]),'核实有效下单客户数':sum(1 for yy,cid in customer_counts if yy==str(y)),'无记录结论可确认':complete} for y in range(start_year,end_year+1)],
+            '年度扫描覆盖':[{'年度':str(y),'已扫描原始订单数':coverage[str(y)],'原始下单客户数':len(raw_customers[str(y)]),'核实有效下单客户数':sum(1 for yy,cid in customer_counts if yy==str(y)),'无记录结论可确认':complete and scanned>0} for y in range(start_year,end_year+1)],
             '跨年连续购买客户':{'统计完整':complete and not issues and not missing['客户'],'满足每年购买的客户数':len(cohort),'连续购买客户单笔最大订单排名':sorted((customer_max_orders[r['客户ID']] for r in cohort),key=lambda r:-Decimal(r['金额']))[:30],'连续购买客户单台均价排名':sorted((customer_max_units[r['客户ID']] for r in cohort if r['客户ID'] in customer_max_units),key=lambda r:-Decimal(r['单台均价']))[:30],'按累计金额排名':cohort[:30],'按累计订单数排名':sorted(cohort,key=lambda r:(-r['累计订单数'],r['客户ID']))[:30],
                 '按累计机器台数排名':sorted((r for r in cohort if r['累计机器台数'] is not None),key=lambda r:(-Decimal(r['累计机器台数']),r['客户ID']))[:30],'台数排名可确认':complete and not issues and all(r['累计机器台数'] is not None for r in cohort),'排名列表截断':len(cohort)>30,'口径':'先在完整客户年度聚合中求每年均有有效订单的交集，再按累计金额排名；订单数、金额、机器台数分别返回，不混用。'},
             '最大订单分析':{'单笔金额排名':max_orders,'单台均价排名':max_units,'单笔排名可确认':complete and not issues,'单台排名可确认':complete and not issues and not unit_missing,'缺少有效台数订单数':unit_missing,'范围':'全部核实订单；跨年连续客户的最大订单另见跨年连续购买客户'},
             '完整扫描':complete,'扫描订单数':scanned,'业绩可确认':complete and not issues,
             '已核实有效订单小计':[{ '币种':c,'有效订单数':v[0],'金额':str(v[1])} for c,v in totals.items()],
             '状态取值核对':[{'审批原值':a,'审批名称':b,'订单状态原值':c,'订单状态名称':d,'条数':n} for (a,b,c,d),n in status_samples.most_common(30)],'待核实订单原因':dict(issues),'已排除订单':dict(excluded),'分组统计':output,'分组列表截断':truncation,
-            '缺失维度订单数':dict(missing),'年度重复下单':repurchase,'重复下单客户排行':rankings[:30],'复购排行截断':len(rankings)>30,'年度业绩变化':yearly,
+            '缺失维度订单数':dict(missing),'年度重复下单':repurchase,'重复下单客户排行':rankings[:30],'复购排行截断':len(rankings)>30,'年度业绩变化':yearly,'月度业绩':monthly,
             '复购口径':'同一年度内同客户ID的有效订单至少2笔；不等同跨年留存率或新客户赢单率。缺失客户ID未进入分母。',
             '范围说明':'仅授权账号可见记录；待核实记录不计入小计，有待核实或扫描未完成时不能将小计作为完整业绩。分组最多返回各维度金额前30组，完整汇总不受列表截断影响。机型及业务员仅用对应明确字段；创建人不等同业务员，订单数不等同机器台数。'}
