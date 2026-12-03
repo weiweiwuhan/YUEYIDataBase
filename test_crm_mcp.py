@@ -58,3 +58,11 @@ if __name__=="__main__":mcp.run(transport="stdio")
             with patch.dict(os.environ,{'AOI_CRM_MCP_SCRIPT':str(script),'AOI_CRM_MCP_PYTHON':sys.executable,'AOI_CRM_AFTERSALES_TYPE_IDS':''}):
                 with self.assertRaisesRegex(ValueError,'缺少依赖.*keyring'):
                     call('list_monthly_cases',{'month':'2026-11'})
+
+    def test_saved_type_mapping_is_forwarded_as_safe_server_argument(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script=Path(tmp)/'fixture_mapping.py'
+            script.write_text('import sys\nfrom mcp.server.fastmcp import FastMCP\nmcp=FastMCP("mapping-test")\n@mcp.tool()\ndef list_monthly_cases(month:str)->dict:\n    index=sys.argv.index("--aftersales-type-ids")\n    return {"ids":sys.argv[index+1]}\nmcp.run(transport="stdio")\n',encoding='utf-8')
+            with patch.dict(os.environ,{'AOI_CRM_MCP_SCRIPT':str(script),'AOI_CRM_MCP_PYTHON':sys.executable,'AOI_CRM_AFTERSALES_TYPE_IDS':'invalid-old-env'}):
+                result=call('list_monthly_cases',{'month':'2026-11'},aftersales_ids=['7','8'])
+            self.assertEqual(result['ids'],'7,8')

@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.14.0"
+MCP_SCRIPT_VERSION = "1.14.1"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -426,12 +426,22 @@ def case_metadata():
 
 
 @mcp.tool(annotations=READ_ONLY)
-def list_case_types() -> dict[str, Any]:
-    """读取工单业务类型供管理员确认。名称缺失时显示实际观察到的ID，不推断售后分类。"""
-    types, _ = case_metadata()
-    return {'业务类型': [{'id': key, 'name': label, '接口提供名称': not label.startswith('未命名类型（ID:')}
-                      for key, label in sorted(types.items(), key=lambda item:int(item[0]))],
-            '范围说明': '来自字段元数据；类型元数据缺失时补充最近50条工单实际返回的类型ID/名称，可能不包含所有历史类型。'}
+def list_case_types(include_samples: bool = False) -> dict[str, Any]:
+    """读取业务类型；可附少量工单供管理员核对，不根据样本主题推断类型。"""
+    types, statuses = case_metadata()
+    options = []
+    deadline = time.monotonic() + 20
+    for key, label in sorted(types.items(), key=lambda item:int(item[0])):
+        item = {'id':key, 'name':label, '接口提供名称':not label.startswith('未命名类型（ID:')}
+        if include_samples and len(options) < 10 and time.monotonic() < deadline:
+            try:
+                rows = query('serviceCase', CASE_FIELDS, [f'entityType = {key}'], limit=3)
+                item['工单样本'] = [row_summary(row, types, statuses) for row in rows]
+            except RuntimeError:
+                item['样本说明'] = '样本暂未读取成功，请在CRM核对该类型ID。'
+        options.append(item)
+    return {'业务类型':options,
+            '范围说明':'类型名称缺失时，候选来自最近50条工单；样本最多每类3条、前10类，可能不包含所有历史类型。样本不是统计依据，请管理员在CRM确认后配置售后类型。'}
 
 
 def month_filters(month):
@@ -455,7 +465,8 @@ def type_scope(case_type, type_names):
     if case_type == "全部服务工单":
         return conditions, ["全部服务工单"]
     if case_type == "售后" and AFTERSALES_TYPE_IDS:
-        selected = {key: type_names.get(key, f"业务类型 ID {key}") for key in AFTERSALES_TYPE_IDS}
+        selected = {key: type_names[key] if type_names.get(key) and not type_names[key].startswith('未命名类型（ID:')
+                    else f'售后（管理员配置类型ID {key}）' for key in AFTERSALES_TYPE_IDS}
     elif case_type == "售后":
         selected = {key: label for key, label in type_names.items() if "售后" in label}
     else:
@@ -513,11 +524,33 @@ def case_date(value):
     return str(value)
 
 
-def row_summary(row, type_names, statuses):
+
+def customer_names(ids, known=None):
+    """Resolve distinct, validated customer IDs without guessing names."""
+    names = dict(known or {})
+    missing = sorted({key for value in ids if (key := numeric_id(value)) and key not in names}, key=int)
+    deadline = time.monotonic() + 15
+    for start in range(0, len(missing), 100):
+        if time.monotonic() >= deadline:
+            break
+        batch = missing[start:start+100]
+        try:
+            rows = query('account', ('id','accountName'), ['id in (' + ','.join(batch) + ')'], limit=len(batch))
+        except RuntimeError:
+            break
+        for row in rows:
+            key = numeric_id(row.get('id'))
+            if key in batch and isinstance(row.get('accountName'), str) and row['accountName'].strip():
+                names[key] = row['accountName'].strip()
+    return names
+
+def row_summary(row, type_names, statuses, names=None):
     return {
         "工单编号": row.get("caseNo"),
         "主题": row.get("name"),
         "客户ID": numeric_id(row.get("caseAccountId")),
+        "客户名称": (names or {}).get(numeric_id(row.get('caseAccountId'))) or
+                    (row.get('caseAccountId', {}).get('name') if isinstance(row.get('caseAccountId'), dict) else None),
         "业务类型": enum_label(row.get("entityType"), type_names),
         "状态": enum_label(row.get("caseStatus"), statuses),
         "创建时间": case_date(row.get("createdAt")),
@@ -533,17 +566,18 @@ def page_conditions(conditions, before_id):
     return [*conditions, f"id < {key}"]
 
 
-def case_page(conditions, before_id, page_size, type_names, statuses):
+def case_page(conditions, before_id, page_size, type_names, statuses, known_customers=None):
     if type(page_size) is not int or not 1 <= page_size <= 50:
         raise ValueError("每页条数必须为 1 到 50。")
     rows = query("serviceCase", CASE_FIELDS, page_conditions(conditions, before_id), page_size + 1)
     page = rows[:page_size]
     cursor = next_cursor(page, before_id) if len(rows) > page_size else None
+    names = customer_names([row.get('caseAccountId') for row in page],known_customers)
     return {
         "本页条数": len(page),
         "还有下一页": cursor is not None,
         "下一页游标": cursor,
-        "工单": [row_summary(row, type_names, statuses) for row in page],
+        "工单": [row_summary(row, type_names, statuses, names) for row in page],
     }
 
 
@@ -556,7 +590,7 @@ def next_cursor(rows, previous):
 
 @mcp.tool(annotations=READ_ONLY)
 def list_customer_cases(
-    customer_name: str, month: str | None = None, page_size: int = 20, before_id: str | None = None
+    customer_name: str, month: str | None = None, page_size: int = 20, before_id: str | None = None, case_type: str = "全部服务工单"
 ) -> dict[str, Any]:
     """按客户名称查询服务工单。可按创建月份筛选；不填月份时查全部历史。继续翻页须传上一页游标。"""
     account_id, name, choices = resolve_customer(customer_name)
@@ -564,11 +598,14 @@ def list_customer_cases(
         return {"需要确认客户": True, "候选客户": choices,
                 "说明": "请使用 CRM 客户全称；若候选重名，请在 CRM 核对客户主档。"}
     types, statuses = case_metadata()
-    conditions = [f"caseAccountId = {account_id}"]
+    type_conditions, labels = type_scope(case_type, types)
+    if type_conditions is None:
+        return {"需要确认业务类型":True,"可选业务类型":labels,"说明":"请确认售后类型后再查询该客户的售后工单。"}
+    conditions = [f"caseAccountId = {account_id}", *type_conditions]
     if month is not None:
         conditions.extend(month_filters(month))
-    result = case_page(conditions, before_id, page_size, types, statuses)
-    return {"客户名称": name, "月份": month, **result}
+    result = case_page(conditions, before_id, page_size, types, statuses, {account_id:name})
+    return {"客户名称": name, "月份": month, "业务类型口径":labels, **result}
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -607,6 +644,9 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
                 "说明": "未找到符合口径的业务类型。请确认 CRM 里的业务类型全称；可在网页点击读取业务类型，选择在CRM中确认的类型ID；也可用 --aftersales-type-ids 配置管理员确认的ID。"}
 
     counts_by_type, counts_by_status, counts_by_title = Counter(), Counter(), Counter()
+    counts_by_customer = Counter()
+    known_customer_names = {}
+    unlinked_customers = 0
     samples = []
     count, cursor, complete = 0, None, False
     deadline = time.monotonic() + 30
@@ -615,6 +655,15 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
             break
         rows = query("serviceCase", SUMMARY_FIELDS, page_conditions(conditions, cursor))
         for row in rows:
+            account = row.get('caseAccountId')
+            account_id = numeric_id(account)
+            if account_id:
+                counts_by_customer[account_id] += 1
+                if isinstance(account, dict):
+                    label = account.get('name') or account.get('label')
+                    if isinstance(label, str) and label.strip():known_customer_names[account_id] = label.strip()
+            else:
+                unlinked_customers += 1
             counts_by_type[enum_label(row.get("entityType"), types)] += 1
             counts_by_status[enum_label(row.get("caseStatus"), statuses)] += 1
             title = str(row.get("name") or "").strip()
@@ -632,6 +681,11 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
             break
         cursor = next_cursor(rows, cursor)
 
+    names = customer_names(counts_by_customer, known_customer_names)
+    for sample in samples:
+        sample['客户名称'] = names.get(sample['客户ID']) or sample.get('客户名称')
+    by_customer = [{'客户ID':key,'客户名称':names.get(key),'工单数':value}
+                   for key,value in counts_by_customer.most_common(1000)]
     return {
         "月份": month,
         "日期口径": "北京时间，按工单创建时间",
@@ -641,6 +695,13 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
         "月度总量": count if complete else None,
         "按业务类型": dict(counts_by_type.most_common()),
         "按状态": dict(counts_by_status.most_common()),
+        "按客户": by_customer,
+        "已识别客户数": len(counts_by_customer),
+        "月度客户总数": len(counts_by_customer) if complete and not unlinked_customers else None,
+        "客户名称完整": all(key in names for key in counts_by_customer),
+        "客户列表完整": complete and not unlinked_customers and len(counts_by_customer)<=1000,
+        "客户列表已截断": len(counts_by_customer)>1000,
+        "未关联客户工单数": unlinked_customers,
         "高频原始工单主题": dict(counts_by_title.most_common(10)),
         "样本说明": "按内部 ID 降序取前 8 条，用于举例",
         "工单样本": samples,

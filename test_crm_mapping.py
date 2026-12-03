@@ -1,0 +1,61 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import test_crm as fixtures
+
+class CRMMappingTests(unittest.TestCase):
+    setUp=fixtures.CRMTests.setUp
+
+    def test_settings_admin_validation_persistence_and_restart(self):
+        for user in (None,{'role':'editor'}):
+            with self.assertRaises(PermissionError):self.service.save_settings(user,{'aftersales_type_ids':['7']})
+            with self.assertRaises(PermissionError):self.service.settings(user)
+        for ids in ('7',['0'],['7 or 1=1'],[7],['7']*21):
+            with self.subTest(ids=ids),self.assertRaises(ValueError):self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':ids})
+        result=self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':['7','8','7']})
+        self.assertEqual(result['aftersales_type_ids'],['7','8'])
+        from crm_service import CRMService
+        restarted=CRMService(self.temp.name,caller=lambda *args:{})
+        self.assertEqual(restarted.settings(fixtures.ADMIN)['aftersales_type_ids'],['7','8'])
+        with patch('crm_service.call',return_value={}) as call:
+            restarted._call('summarize_monthly_cases',{'month':'2026-11'})
+        self.assertEqual(call.call_args.kwargs['aftersales_ids'],['7','8'])
+        self.assertFalse(list(self.service.settings_path.parent.glob('tmp*')))
+
+    def test_invalid_saved_settings_do_not_silently_widen_query(self):
+        self.service.settings_path.write_text('{invalid',encoding='utf-8')
+        with self.assertRaises(ValueError):self.service._call('list_monthly_cases',{'month':'2026-11'})
+
+    def test_local_settings_override_environment_and_reset_uses_environment(self):
+        with patch.dict('os.environ',{'AOI_CRM_AFTERSALES_TYPE_IDS':'9'}):
+            self.assertEqual(self.service.settings(fixtures.ADMIN)['aftersales_type_ids'],['9'])
+            self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':['7']})
+            self.assertEqual(self.service.settings(fixtures.ADMIN)['aftersales_type_ids'],['7'])
+            self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':[]})
+            self.assertEqual(self.service.settings(fixtures.ADMIN)['aftersales_type_ids'],['9'])
+
+    def test_type_picker_preserves_saved_ids_missing_from_discovery(self):
+        self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':['7']})
+        self.service.caller=lambda *args:{'业务类型':[{'id':'8','name':'其他类型'}]}
+        data=self.service.types(fixtures.ADMIN)
+        self.assertEqual({item['id'] for item in data['业务类型']},{'7','8'})
+        saved=next(item for item in data['业务类型'] if item['id']=='7')
+        self.assertFalse(saved['接口提供名称'])
+
+    def test_multi_step_query_uses_one_mapping_snapshot(self):
+        self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':['7']})
+        self.service.caller=self.service._call
+        plan={'intent':'execute','steps':[{'mode':'summary','month':'2026-10'},{'mode':'summary','month':'2026-11'}]}
+        replies=iter([json.dumps(plan),'测试总结'])
+        seen=[]
+        def call(tool,args,aftersales_ids=None):
+            seen.append(aftersales_ids)
+            if len(seen)==1:self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':['8']})
+            return {'完整扫描':True,'月度总量':0}
+        with patch.dict('os.environ',{'AOI_RAG_API_KEY':'test-only-key'}),patch('crm_service.call',side_effect=call):
+            self.service.generate=lambda messages:next(replies)
+            self.service.query(fixtures.ADMIN,{'question':'比较10月和11月售后'})
+        self.assertEqual(seen,[['7'],['7']]);self.assertEqual(self.service._saved_ids(),['8'])
+        self.assertFalse(hasattr(self.service.type_context,'ids'))

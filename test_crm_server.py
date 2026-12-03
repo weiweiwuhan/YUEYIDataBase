@@ -88,3 +88,44 @@ class BundledServerTests(unittest.TestCase):
         self.assertEqual([t['id'] for t in result['业务类型']],['7','8'])
         self.assertTrue(result['业务类型'][0]['接口提供名称']);self.assertFalse(result['业务类型'][1]['接口提供名称'])
         self.assertIn('50',result['范围说明'])
+
+    def test_type_samples_are_explicit_evidence_not_automatic_classification(self):
+        with patch.object(self.server,'case_metadata',return_value=({'7':'未命名类型（ID:7）'},{})),patch.object(self.server,'query',return_value=[{'id':'1','caseNo':'TEST-SAMPLE','name':'测试工单'}]) as query:
+            data=self.server.list_case_types(include_samples=True)
+        self.assertEqual(data['业务类型'][0]['工单样本'][0]['工单编号'],'TEST-SAMPLE')
+        self.assertFalse(data['业务类型'][0]['接口提供名称'])
+        query.assert_called_once_with('serviceCase',self.server.CASE_FIELDS,['entityType = 7'],limit=3)
+
+    def test_monthly_customer_summary_scans_pages_and_resolves_names(self):
+        pages=[[{'id':str(200-i),'caseNo':f'TEST-{i}','entityType':'9','caseAccountId':'7'} for i in range(100)],
+               [{'id':'100','caseNo':'TEST-LAST','entityType':'9','caseAccountId':'8'}]]
+        def query(obj,fields,conditions=(),limit=100):
+            if obj=='serviceCase':return pages.pop(0)
+            self.assertEqual(obj,'account')
+            return [{'id':'7','accountName':'测试客户甲'},{'id':'8','accountName':'测试客户乙'}]
+        with patch.object(self.server,'case_metadata',return_value=({'9':'售后'},{})),patch.object(self.server,'query',side_effect=query):
+            data=self.server.summarize_monthly_cases('2026-11')
+        self.assertTrue(data['完整扫描']);self.assertEqual(data['月度总量'],101)
+        self.assertEqual(data['月度客户总数'],2);self.assertTrue(data['客户名称完整'])
+        self.assertEqual(data['按客户'][0],{'客户ID':'7','客户名称':'测试客户甲','工单数':100})
+        self.assertEqual(data['按客户'][1]['工单数'],1)
+
+    def test_customer_name_lookup_failure_preserves_ids_and_unknown_names(self):
+        with patch.object(self.server,'query',side_effect=RuntimeError('test permission error')):
+            self.assertEqual(self.server.customer_names(['7']),{})
+        with patch.object(self.server,'case_metadata',return_value=({'9':'售后'},{})),patch.object(self.server,'query',return_value=[{'id':'1','entityType':'9'}]):
+            data=self.server.summarize_monthly_cases('2026-11')
+        self.assertEqual(data['未关联客户工单数'],1);self.assertIsNone(data['月度客户总数'])
+        self.assertFalse(data['客户列表完整'])
+
+    def test_customer_aftersales_query_does_not_include_other_types(self):
+        with patch.object(self.server,'resolve_customer',return_value=('10','测试客户',[])),patch.object(self.server,'case_metadata',return_value=({'7':'未命名类型（ID:7）'},{})),patch.object(self.server,'AFTERSALES_TYPE_IDS',('7',)),patch.object(self.server,'case_page',return_value={'工单':[]}) as page:
+            data=self.server.list_customer_cases('测试客户',case_type='售后')
+        self.assertIn('caseAccountId = 10',page.call_args.args[0])
+        self.assertIn('entityType in (7)',page.call_args.args[0])
+        self.assertIn('管理员配置',data['业务类型口径'][0])
+
+    def test_customer_query_requires_type_confirmation_when_requested(self):
+        with patch.object(self.server,'resolve_customer',return_value=('10','测试客户',[])),patch.object(self.server,'case_metadata',return_value=({'7':'未命名类型（ID:7）'},{})),patch.object(self.server,'AFTERSALES_TYPE_IDS',()),patch.object(self.server,'case_page') as page:
+            data=self.server.list_customer_cases('测试客户',case_type='售后')
+        self.assertTrue(data['需要确认业务类型']);page.assert_not_called()

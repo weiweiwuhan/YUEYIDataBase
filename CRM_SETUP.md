@@ -2,6 +2,20 @@
 
 1.13.1起已内置 `crm_service_mcp.py`，默认随网页代码更新，支持后续统一维护与扩展。1.13.0新增左侧“CRM资料检索”。仅管理员可见，状态/查询接口也逐次检查管理员身份。调用你已有的销售易 MCP，通过现有 DeepSeek 配置理解问题和总结，不向公开资料库、公开AI问答或JSON业务备份写入CRM记录。对话仅显示在当前页面，离开后清空。
 
+## 1.14.1：售后类型一次确认，按客户汇总
+
+当CRM只返回未命名类型ID时，AI无法凭ID确定哪个代表售后。查询提示需要确认后，点击“读取并选择业务类型”：
+
+1. 页面按类型展示最多3条工单样本（前10类、受耗时限制），包含工单编号、主题及返回的客户信息。
+2. 用工单编号在CRM核对类型，勾选已确认的售后类型，可以多选；没有确认前不默认选择任何未命名ID。
+3. 点击“保存售后类型并重试”，保存到服务器的 `AOI_DATA/private_crm/settings.json`，并重新执行刚才的问题。以后查询“售后”会自动使用该映射，不必每次输入ID，重启服务也会保留。
+
+只有管理员可以读取和修改这份配置，写入时记录操作者和时间并原子替换文件；模型没有保存映射的工具，不能自行确认类型。配置优先级为本地保存、环境变量 `AOI_CRM_AFTERSALES_TYPE_IDS`、元数据名称自动识别。配置文件不写入GitHub，不进入公开知识库；随整个AOI_DATA备份。管理员设置API为GET/POST `/api/crm/settings`，POST格式 `{"aftersales_type_ids":["已确认的数字ID"]}`；空数组清除本地映射，回到环境变量或自动识别。
+
+“11月有哪些客户的售后”“按客户汇总11月”现在使用月度分页汇总，不只读取第一屏工单。工具返回按客户ID去重的客户名称和工单数，批量查询客户名称；名称解析失败时保留ID并注明缺失，不从主题猜测客户。完整扫描、未关联客户和客户列表截断分别标记，未完整扫描不冒称月度全量。客户明细最多1000项，超过时标明截断；月度扫描仍有原30秒/100页限制。
+
+样本只是帮助确认类型的资料，不代表完整月度统计；需要你或CRM管理员确认ID的实际含义。这一步无法由AI可靠猜测。
+
 ## 1.14.0：先理解问题，再调用工具
 
 入口以自然语言对话为主，高级筛选可选，不再显示路径配置、技术口径和待开发功能的整块说明。
@@ -50,7 +64,7 @@ python app.py --no-browser
 
 | 网页功能 | 本地MCP工具 | 条件/范围 |
 | --- | --- | --- |
-| 客户工单 | `list_customer_cases` | 客户全称；月份可选，为空查历史；业务类型不参与过滤 |
+| 客户工单 | `list_customer_cases` | 客户全称；月份可选，为空查历史；支持业务类型条件，直接MCP调用默认全部服务工单 |
 | 月度工单清单 | `list_monthly_cases` | YYYY-MM、业务类型默认售后，可填CRM全称或“全部服务工单” |
 | 月度售后总结 | `summarize_monthly_cases` | 分页统计数量、状态、类型和高频原始主题，返回最多8条样本 |
 | 不限定月份的工单 | `list_recent_cases` | 按内部ID降序分页，不表示全历史汇总 |
@@ -164,7 +178,7 @@ python diagnose_crm.py --check-api
 ## 验证与维护
 
 ```text
-python -m unittest -v test_crm test_crm_agent test_crm_server test_crm_http
+python -m unittest -v test_crm test_crm_agent test_crm_mapping test_crm_server test_crm_http
 python -m unittest -v test_crm_mcp
 python build_frontend.py
 ```

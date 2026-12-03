@@ -52,7 +52,7 @@ class CRMHTTPTests(unittest.TestCase):
                     for opener,name in ((editor,'editor'),(admin,'admin')):
                         with request(opener,'/api/auth/login',{'username':name,'password':'temporary-crm-password'}):pass
                     for opener in (guest,editor):
-                        for path,payload in (('/api/crm/status',None),('/api/crm/types',None),('/api/crm/query',{'question':'总结11月售后'})):
+                        for path,payload in (('/api/crm/status',None),('/api/crm/types',None),('/api/crm/settings',None),('/api/crm/settings',{'aftersales_type_ids':['7']}),('/api/crm/query',{'question':'总结11月售后'})):
                             with self.assertRaises(urllib.error.HTTPError) as caught:request(opener,path,payload)
                             self.assertEqual(caught.exception.code,403);caught.exception.close()
                     with request(admin,'/api/crm/status') as response:
@@ -62,6 +62,10 @@ class CRMHTTPTests(unittest.TestCase):
                         result=json.load(response)
                     self.assertEqual(result['tool'],'list_monthly_cases')
                     self.assertEqual(result['data']['工单'][0]['工单编号'],'FAKE1')
+                    with request(admin,'/api/crm/settings',{'aftersales_type_ids':['7']}) as response:
+                        self.assertEqual(json.load(response)['aftersales_type_ids'],['7'])
+                    with request(admin,'/api/crm/settings') as response:
+                        self.assertEqual(json.load(response)['source'],'本机保存')
                     with request(guest,'/api/state') as response:
                         self.assertNotIn('FAKE1',response.read().decode())
                 finally:

@@ -100,3 +100,15 @@ class CRMAgentTests(unittest.TestCase):
             self.service.generate=lambda messages:json.dumps({'intent':'unsupported','answer':'当前没有实验室报告接口。'})
             result=self.service.query(fixtures.ADMIN,{'question':'查实验室报告'})
         self.assertEqual(result['mode'],'unsupported');self.assertIn('实验室报告',result['answer']);self.assertFalse(self.calls)
+
+    def test_which_customers_in_month_uses_summary_not_one_page(self):
+        self.service.query(fixtures.ADMIN,{'question':'11月有哪些客户的售后'})
+        self.assertEqual(self.calls[0][0],'summarize_monthly_cases')
+        self.assertEqual(self.calls[0][1]['month'],'2026-11')
+
+    def test_model_month_plan_for_customer_list_is_promoted_to_summary(self):
+        with patch.dict(os.environ,{'AOI_RAG_API_KEY':'test-only-key'}):
+            values=iter([json.dumps({'intent':'execute','steps':[{'mode':'month','month':'2026-11','case_type':'售后'}]}),'客户结果'])
+            self.service.generate=lambda messages:next(values)
+            self.service.query(fixtures.ADMIN,{'question':'11月有哪些客户的售后'})
+        self.assertEqual(self.calls[0][0],'summarize_monthly_cases')

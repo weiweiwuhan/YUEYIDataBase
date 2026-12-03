@@ -30,7 +30,7 @@ class CRMTests(unittest.TestCase):
 
     def test_explicit_customer_and_cursor(self):
         result=self.service.query(ADMIN,{'question':'查看客户全部工单','mode':'customer','customer':'客户甲','before_id':'99'})
-        self.assertEqual(self.calls[0],('list_customer_cases',{'customer_name':'客户甲','month':None,'page_size':50,'before_id':'99'}))
+        self.assertEqual(self.calls[0],('list_customer_cases',{'customer_name':'客户甲','month':None,'case_type':'全部服务工单','page_size':50,'before_id':'99'}))
         self.assertIn('部分',result['scope']);self.assertEqual(result['mode'],'retrieval')
         self.assertEqual(result['data']['下一页游标'],'42')
 
@@ -79,7 +79,7 @@ class CRMTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.service.types({'role':'editor'})
         self.assertFalse(self.calls)
         self.service.types(ADMIN)
-        self.assertEqual(self.calls,[('list_case_types',{})])
+        self.assertEqual(self.calls,[('list_case_types',{'include_samples':True})])
 
     def test_arbitrary_mcp_tool_rejected(self):
         import asyncio
