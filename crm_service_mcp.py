@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.14.1"
+MCP_SCRIPT_VERSION = "1.14.2"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"

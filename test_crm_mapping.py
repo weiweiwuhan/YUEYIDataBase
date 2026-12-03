@@ -59,3 +59,24 @@ class CRMMappingTests(unittest.TestCase):
             self.service.query(fixtures.ADMIN,{'question':'比较10月和11月售后'})
         self.assertEqual(seen,[['7'],['7']]);self.assertEqual(self.service._saved_ids(),['8'])
         self.assertFalse(hasattr(self.service.type_context,'ids'))
+
+    def test_unconfigured_type_is_actionable_without_ai_summary(self):
+        self.service.caller=lambda *args:{'需要确认业务类型':True,'可选业务类型':['未命名类型（ID:7）']}
+        with patch.dict('os.environ',{'AOI_RAG_API_KEY':'test-only-key','AOI_CRM_AFTERSALES_TYPE_IDS':''}):
+            with patch.object(self.service,'generate') as generate:
+                result=self.service.query(fixtures.ADMIN,{'question':'总结11月售后','mode':'summary','month':'2026-11'})
+        generate.assert_not_called()
+        self.assertEqual(result['mode'],'clarify');self.assertEqual(result['action'],'configure_aftersales')
+        self.assertIn('只打开窗口不会保存',result['answer'])
+        self.assertFalse(result['data']['售后映射状态']['已配置'])
+        self.assertLess(len(result['answer']),200)
+
+    def test_saved_mapping_is_not_reported_as_missing(self):
+        self.service.save_settings(fixtures.ADMIN,{'aftersales_type_ids':['7']})
+        self.service.caller=lambda *args:{'需要确认业务类型':True}
+        result=self.service.query(fixtures.ADMIN,{'question':'总结11月售后','mode':'summary','month':'2026-11'})
+        self.assertTrue(result['data']['售后映射状态']['已配置'])
+        self.assertEqual(result['data']['售后映射状态']['类型ID'],['7'])
+        self.assertIn('映射已存在',result['answer'])
+        self.assertNotIn('尚未保存',result['answer'])
+        self.assertFalse(hasattr(self.service.type_context,'ids'))

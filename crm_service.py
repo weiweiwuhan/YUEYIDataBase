@@ -285,6 +285,20 @@ class CRMService:
                 data=self.caller(TOOLS[mode],args)
                 records.append({'查询条件':step,'数据':data})
             data=records[0]['数据'] if len(records)==1 else {'分项查询':records}
+            if len(records)==1 and (data.get('需要确认业务类型') or data.get('需要确认客户')):
+                if data.get('需要确认业务类型'):
+                    ids=list(self.type_context.ids)
+                    if not ids and os.environ.get('AOI_CRM_AFTERSALES_TYPE_IDS','').strip():
+                        ids=validated_type_ids(os.environ['AOI_CRM_AFTERSALES_TYPE_IDS'].split(','))
+                    data={**data,'售后映射状态':{'已配置':bool(ids),'类型ID':ids}}
+                    answer=('尚未保存售后业务类型。请点击下方按钮，勾选已确认的类型，再点“保存售后类型并重试”；只打开窗口不会保存。'
+                            if not ids else '售后映射已存在，但本次业务类型仍未匹配。请检查高级筛选是否使用“售后”，并核对运行服务的版本。')
+                else:
+                    answer='还未能唯一确认客户。请提供CRM客户全称，或根据原始依据中的候选客户补充名称。'
+                return {'answer':answer,'mode':'clarify','data':data,'scope':'尚未执行目标工单查询。',
+                        'plan':{**plans[0],'understanding':task.get('understanding',question),'steps':plans},
+                        'tool':TOOLS[mode],'action':'configure_aftersales' if data.get('需要确认业务类型') else 'confirm_customer',
+                        'queried_at':datetime.now(ZoneInfo('Asia/Shanghai')).isoformat()}
             answer = '以下为 CRM 工具返回的原始结果。'
             ai_mode = 'retrieval'
             context = json.dumps({'问题': question, '执行计划': plans, '查询数据': data}, ensure_ascii=False)

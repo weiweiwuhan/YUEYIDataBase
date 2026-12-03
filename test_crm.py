@@ -44,7 +44,7 @@ class CRMTests(unittest.TestCase):
         self.assertEqual(self.calls[0][0],'list_monthly_cases')
         self.service.caller=lambda *args:{'需要确认客户':True,'候选客户':[{'客户名称':'甲'}]}
         result=self.service.query(ADMIN,{'question':'客户','mode':'customer','customer':'甲'})
-        self.assertIn('需要确认',result['scope'])
+        self.assertEqual(result['mode'],'clarify');self.assertIn('客户',result['answer'])
 
     def test_sales_cannot_be_invented(self):
         result=self.service.query(ADMIN,{'question':'统计大客户复购率和新客户赢单率'})
