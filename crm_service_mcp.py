@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.14.2"
+MCP_SCRIPT_VERSION = "1.15.0"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -709,6 +709,82 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
                     "已达到耗时或页数限制，分组是已扫描部分的统计。",
     }
 
+
+
+@mcp.tool(annotations=READ_ONLY)
+def list_contracts(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None) -> dict[str, Any]:
+    """检索交易管理的order合同对象，按创建月份、客户和文本关键词筛选，游标分页。"""
+    if type(page_size) is not int or not 1<=page_size<=50:raise ValueError('每页条数必须为1到50')
+    payload=crm_get('/rest/data/v2.0/xobjects/order/description')
+    containers=[payload,payload.get('data'),payload.get('result')]
+    schema=next((node for node in containers if isinstance(node,dict) and isinstance(node.get('fields'),list)),None)
+    if schema is None:raise RuntimeError('未读到合同order的字段定义，请检查账号的合同对象权限')
+    fields={}
+    aliases={'合同编号':('合同编号','订单编号','编号'),'合同名称':('合同名称','订单名称','名称','主题'),
+             '客户':('客户名称','客户'),'创建时间':('创建时间','创建日期'),'合同金额':('合同金额','订单金额','总金额'),
+             '合同类型':('合同类型','订单类型','业务类型'),'审批状态':('审批状态','审批结果'),
+             '创建人':('创建人','创建者'),'负责人':('负责人','所有者'),'签约主体':('签约主体','签约方'),
+             '售前项目':('售前项目',),'修改时间':('最新修改日期','修改时间','最后修改时间')}
+    by_label={}
+    available=set()
+    for field in schema['fields']:
+        if not isinstance(field,dict) or field.get('enabled') is False or field.get('queryable') is False:continue
+        key=next((field.get(k) for k in ('propertyname','apiKey','apiName','name') if isinstance(field.get(k),str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',field[k])),None)
+        if key:
+            available.add(key)
+            if isinstance(field.get('label'),str):by_label.setdefault(field['label'].strip(),set()).add(key)
+    for display, labels in aliases.items():
+        for label in labels:
+            candidates=by_label.get(label,set())
+            if len(candidates)==1:fields[display]=next(iter(candidates));break
+    if 'createdAt' in available:fields['创建时间']='createdAt'
+    if not any(k in fields for k in ('合同编号','合同名称')):
+        return {'需要确认合同字段':True,'字段说明':'未唯一识别合同编号/名称字段，未执行合同查询','可用字段标签':list(by_label)[:60]}
+    conditions=[]
+    if month:
+        if fields.get('创建时间')!='createdAt':
+            return {'需要确认合同字段':True,'字段说明':'未识别标准创建时间createdAt，不能可靠执行月份筛选，未查询数据'}
+        conditions.extend(month_filters(month))
+    if customer_name:
+        if '客户' not in fields:return {'需要确认合同字段':True,'字段说明':'未唯一识别合同客户字段'}
+        account_id,name,choices=resolve_customer(customer_name)
+        if not account_id:return {'需要确认客户':True,'候选客户':choices}
+        customer_field=next((field for field in schema['fields'] if isinstance(field,dict) and fields['客户'] in [field.get(k) for k in ('propertyname','apiKey','apiName','name')]),{})
+        reference=fields['客户'].lower().endswith('id') or any('ref' in str(customer_field.get(k,'')).lower() or 'lookup' in str(customer_field.get(k,'')).lower() for k in ('type','dataType'))
+        if not reference:return {'需要确认合同字段':True,'字段说明':'合同客户字段未确认是客户引用ID，未执行可能不准确的客户筛选','已识别字段':fields}
+        conditions.append(fields['客户']+' = '+account_id)
+    if keyword:
+        if not isinstance(keyword,str) or not 1<=len(keyword)<=100 or not all(c.isalnum() or c in ' .-·()（）&#' for c in keyword):raise ValueError('合同关键词格式无效')
+        keys=[fields[k] for k in ('合同编号','合同名称') if k in fields]
+        conditions.append('('+' or '.join(key+" like '%"+keyword+"%'" for key in keys)+')')
+    conditions=page_conditions(conditions,before_id)
+    rows=query('order',tuple(dict.fromkeys(('id',*fields.values()))),conditions,page_size+1)
+    page=rows[:page_size]
+    cursor=next_cursor(page,before_id) if len(rows)>page_size else None
+    names=customer_names([row.get(fields.get('客户')) for row in page]) if '客户' in fields else {}
+    records=[]
+    dates=month_filters(month) if month else None
+    from datetime import datetime as _dt
+    for row in page:
+        if dates:
+            start=_dt.strptime(month,'%Y-%m').replace(tzinfo=TZ)
+            end=start.replace(year=start.year+1,month=1) if start.month==12 else start.replace(month=start.month+1)
+            try:valid=start.timestamp()*1000<=float(row.get('createdAt'))<end.timestamp()*1000
+            except (ValueError,TypeError):valid=False
+            if not valid:return {'日期校验失败':True,'完整扫描':False,'月份':month,'说明':'合同API返回了月份范围之外或无有效创建时间的记录，已停止展示，不把其他月份数据混入。'}
+        record={'合同ID':numeric_id(row.get('id'))}
+        for display,key in fields.items():
+            value=row.get(key)
+            if display=='创建时间':value=case_date(value)
+            if display=='客户':
+                customer_id=numeric_id(value)
+                record['客户ID']=customer_id
+                value=names.get(customer_id) or (value.get('name') if isinstance(value,dict) else value)
+            record[display]=value
+        records.append(record)
+    return {'来源对象':'order','月份':month,'日期口径':'合同创建时间，北京时间' if month else '未限定月份，按内部ID降序分页',
+            '本页条数':len(records),'还有下一页':cursor is not None,'下一页游标':cursor,'合同':records,
+            '范围说明':'本页合同记录；有下一页时并非全量。金额仅按接口原值展示，不作为销售收入或跨币种合计。'}
 
 def main():
     global AFTERSALES_TYPE_IDS

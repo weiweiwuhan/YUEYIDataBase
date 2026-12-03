@@ -12,7 +12,7 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 TOOLS = {'customer': 'list_customer_cases', 'month': 'list_monthly_cases',
-         'summary': 'summarize_monthly_cases', 'recent': 'list_recent_cases', 'types': 'list_case_types'}
+         'summary': 'summarize_monthly_cases', 'recent': 'list_recent_cases', 'types': 'list_case_types', 'contract':'list_contracts'}
 LIMIT = threading.BoundedSemaphore(2)
 
 
@@ -228,7 +228,7 @@ class CRMService:
         case_type = payload.get('case_type', '全部服务工单' if mode=='customer' else '售后')
         if any(not isinstance(x, str) for x in (mode, month, customer, case_type)):
             raise ValueError('查询条件格式错误')
-        if mode not in ('auto', 'customer', 'month', 'summary', 'sales', 'recent', 'types'):
+        if mode not in ('auto', 'customer', 'month', 'summary', 'sales', 'recent', 'types', 'contract'):
             raise ValueError('未知查询类型')
         if mode == 'auto':
             mode = 'customer' if customer else 'summary' if re.search('总结|汇总|分析|情况', question) else 'month'
@@ -272,6 +272,7 @@ class CRMService:
                 if mode=='sales':
                     return {'answer':SALES,'mode':'unsupported','data':{},'plan':{'mode':mode}}
                 if mode=='types':args={}
+                elif mode=='contract':args={'month':month or None,'customer_name':customer,'keyword':step.get('keyword',payload.get('keyword',''))}
                 elif mode=='customer':args={'customer_name':customer,'month':month or None,'case_type':case_type}
                 elif mode=='recent':args={'case_type':case_type}
                 else:args={'month':month,'case_type':case_type}
@@ -285,7 +286,7 @@ class CRMService:
                 data=self.caller(TOOLS[mode],args)
                 records.append({'查询条件':step,'数据':data})
             data=records[0]['数据'] if len(records)==1 else {'分项查询':records}
-            if len(records)==1 and (data.get('需要确认业务类型') or data.get('需要确认客户')):
+            if len(records)==1 and (data.get('需要确认业务类型') or data.get('需要确认客户') or data.get('需要确认合同字段') or data.get('日期校验失败')):
                 if data.get('需要确认业务类型'):
                     ids=list(self.type_context.ids)
                     if not ids and os.environ.get('AOI_CRM_AFTERSALES_TYPE_IDS','').strip():
@@ -293,6 +294,8 @@ class CRMService:
                     data={**data,'售后映射状态':{'已配置':bool(ids),'类型ID':ids}}
                     answer=('尚未保存售后业务类型。请点击下方按钮，勾选已确认的类型，再点“保存售后类型并重试”；只打开窗口不会保存。'
                             if not ids else '售后映射已存在，但本次业务类型仍未匹配。请检查高级筛选是否使用“售后”，并核对运行服务的版本。')
+                elif data.get('需要确认合同字段') or data.get('日期校验失败'):
+                    answer=data.get('字段说明') or data.get('说明') or '合同查询范围需要确认，本次未返回合同记录。'
                 else:
                     answer='还未能唯一确认客户。请提供CRM客户全称，或根据原始依据中的候选客户补充名称。'
                 return {'answer':answer,'mode':'clarify','data':data,'scope':'尚未执行目标工单查询。',
