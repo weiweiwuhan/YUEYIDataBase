@@ -60,7 +60,7 @@ class CRMHTTPTests(unittest.TestCase):
                         self.assertEqual(response.headers['Referrer-Policy'],'no-referrer')
                     with request(admin,'/api/crm/query',{'question':'查2026年11月售后'}) as response:
                         result=json.load(response)
-                    self.assertEqual(result['tool'],'list_monthly_cases')
+                    self.assertEqual(result['tool'],'analyze_service_cases')
                     self.assertEqual(result['data']['工单'][0]['工单编号'],'FAKE1')
                     with request(admin,'/api/crm/settings',{'aftersales_type_ids':['7']}) as response:
                         self.assertEqual(json.load(response)['aftersales_type_ids'],['7'])

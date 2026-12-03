@@ -36,12 +36,14 @@ class CRMTests(unittest.TestCase):
 
     def test_month_summary_tool_and_exact_scope(self):
         result=self.service.query(ADMIN,{'question':'总结2026年11月售后情况'})
-        self.assertEqual(self.calls[0],('summarize_monthly_cases',{'month':'2026-11','case_type':'售后'}))
+        self.assertEqual(self.calls[0][0],'analyze_service_cases')
+        self.assertEqual(self.calls[0][1]['month'],'2026-11')
+        self.assertEqual(self.calls[0][1]['case_type'],'售后')
         self.assertEqual(result['plan']['month'],'2026-11')
 
     def test_month_list_and_ambiguous_customer(self):
         self.service.query(ADMIN,{'question':'查询2026-11所有售后'})
-        self.assertEqual(self.calls[0][0],'list_monthly_cases')
+        self.assertEqual(self.calls[0][0],'analyze_service_cases')
         self.service.caller=lambda *args:{'需要确认客户':True,'候选客户':[{'客户名称':'甲'}]}
         result=self.service.query(ADMIN,{'question':'客户','mode':'customer','customer':'甲'})
         self.assertEqual(result['mode'],'clarify');self.assertIn('客户',result['answer'])
@@ -73,7 +75,7 @@ class CRMTests(unittest.TestCase):
         with patch.dict(os.environ,{'AOI_RAG_API_KEY':'test-only-not-a-key'}):
             self.service.generate=lambda m:'{"mode":"delete","month":"2026-11"}'
             self.service.query(ADMIN,{'question':'查2026年11月售后'})
-        self.assertEqual(self.calls[0][0],'list_monthly_cases')
+        self.assertEqual(self.calls[0][0],'analyze_service_cases')
 
     def test_type_discovery_is_admin_only(self):
         with self.assertRaises(PermissionError):self.service.types({'role':'editor'})

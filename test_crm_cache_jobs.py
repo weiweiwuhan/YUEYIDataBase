@@ -11,6 +11,7 @@ ADMIN=fixtures.ADMIN
 class CacheTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);cache._MEMO.clear()
+        self.env=patch.dict(os.environ,{'AOI_CRM_CACHE_TTL_SECONDS':'0'});self.env.start();self.addCleanup(self.env.stop)
         self.fields=('id','createdAt','modifiedAt','amount')
     def read(self,fetch,token='fake-token'):
         return cache.read(self.tmp.name,token,self.fields,'modifiedAt',fetch,['createdAt >= 10'],50)

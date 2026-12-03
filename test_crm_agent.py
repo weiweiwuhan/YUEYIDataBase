@@ -18,14 +18,16 @@ class CRMAgentTests(unittest.TestCase):
             self.assertEqual(result['mode'],'capabilities')
         self.assertFalse(self.calls)
 
-    def test_undated_query_uses_bounded_recent_records(self):
+    def test_undated_query_uses_shared_case_snapshot(self):
         result=self.service.query(fixtures.ADMIN,{'question':'看看最近的售后'})
-        self.assertEqual(self.calls[0],('list_recent_cases',{'case_type':'售后','page_size':50}))
+        self.assertEqual(self.calls[0][0],'analyze_service_cases')
+        self.assertEqual(self.calls[0][1]['case_type'],'售后')
+        self.assertIsNone(self.calls[0][1]['month'])
         self.assertIn('部分',result['scope'])
 
-    def test_general_case_query_does_not_silently_filter_aftersales(self):
+    def test_explicit_service_type_filter_is_preserved(self):
         self.service.query(fixtures.ADMIN,{'question':'查最近的工单','case_type':'售后'})
-        self.assertEqual(self.calls[0][1]['case_type'],'全部服务工单')
+        self.assertEqual(self.calls[0][1]['case_type'],'售后')
 
     def test_missing_customer_is_a_clarification_not_http_error(self):
         result=self.service.query(fixtures.ADMIN,{'question':'帮我看这家客户的工单'})
@@ -71,7 +73,7 @@ class CRMAgentTests(unittest.TestCase):
         with patch.dict(os.environ,{'AOI_RAG_API_KEY':'test-only-key'}):
             self.service.generate=lambda messages:json.dumps({'intent':'execute','steps':[{'mode':'delete','sql':'DELETE'}]})
             self.service.query(fixtures.ADMIN,{'question':'看看最近的工单'})
-        self.assertEqual(self.calls[0][0],'list_recent_cases')
+        self.assertEqual(self.calls[0][0],'analyze_service_cases')
 
     def test_explicit_filter_wins_over_model_date(self):
         with patch.dict(os.environ,{'AOI_RAG_API_KEY':'test-only-key'}):

@@ -44,10 +44,20 @@ def matches(row, conditions):
 
 
 def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,object_name='order',metadata=None):
+    started=time.monotonic()
     if object_name not in ('order','serviceCase'):raise ValueError('未开放的缓存对象')
     fingerprint=hashlib.sha256(token.encode()).hexdigest()
     signature=hashlib.sha256(json.dumps(['exhaust-until-empty-v2',object_name,fields,modified]).encode()).hexdigest()
-    memo_key=(str(directory),fingerprint,signature)
+    run=os.environ.get('AOI_CRM_CACHE_RUN','')
+    try:ttl=int(os.environ.get('AOI_CRM_CACHE_TTL_SECONDS','300'))
+    except ValueError:raise ValueError('AOI_CRM_CACHE_TTL_SECONDS须为0至3600的整数') from None
+    if not 0<=ttl<=3600:raise ValueError('AOI_CRM_CACHE_TTL_SECONDS须为0至3600的整数')
+    force=os.environ.get('AOI_CRM_CACHE_FORCE_FULL')=='1'
+    refresh=os.environ.get('AOI_CRM_CACHE_REFRESH')=='1'
+    memo_key=(str(directory),fingerprint,signature,run)
+    if memo_key in _MEMO and not run:
+        memo_state=_MEMO[memo_key][1]
+        if force or refresh or time.time()-memo_state.get('checked_at',memo_state.get('sync',0))>=ttl:_MEMO.pop(memo_key,None)
     if memo_key not in _MEMO:
         root=Path(directory);root.mkdir(parents=True,exist_ok=True)
         try:root.chmod(0o700)
@@ -60,9 +70,13 @@ def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,ob
             db.execute('BEGIN IMMEDIATE')
             stored=db.execute('SELECT body FROM state WHERE id=1').fetchone()
             state=json.loads(stored[0]) if stored else {}
-            run=os.environ.get('AOI_CRM_CACHE_RUN','')
-            if not run or state.get('run')!=run or state.get('signature')!=signature:
-                now=time.time()
+            now=time.time()
+            same_run=bool(run and state.get('run')==run and state.get('signature')==signature)
+            fresh=bool(state and state.get('signature')==signature and 0<=now-state.get('checked_at',state.get('sync',0))<ttl and now-state.get('full',0)<86400)
+            needs_sync=not same_run and (force or refresh or not fresh)
+            reason='本次任务复用一致快照' if same_run else '同授权、对象及字段结构，仍在缓存有效期内'
+            if needs_sync:
+                reason='首次同步' if not state else '字段结构变化' if state.get('signature')!=signature else '手动重建' if force else '定期全量核对' if now-state.get('full',0)>=86400 else '未识别修改字段，回退全量' if not modified else '手动同步最新' if refresh else '缓存过期，增量同步'
                 full=not state or state.get('signature')!=signature or now-state.get('full',0)>=86400 or not modified or os.environ.get('AOI_CRM_CACHE_FORCE_FULL')=='1'
                 if full:db.execute('DELETE FROM rows')
                 filters=[] if full else [f"{modified} >= {max(0,int((state['sync']-300)*1000))}"]
@@ -81,7 +95,7 @@ def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,ob
                     if cursor and next_id>=int(cursor):raise RuntimeError('CRM同步分页异常')
                     cursor=str(next_id)
                 else:raise RuntimeError('CRM缓存同步达到分页上限，未提交不完整缓存')
-                state={'signature':signature,'sync':now,'full':now if full else state['full'],'mode':'full' if full else 'incremental','run':run}
+                state={'signature':signature,'sync':now,'full':now if full else state['full'],'mode':'full' if full else 'incremental','run':run,'checked_at':time.time()}
                 db.execute('INSERT OR REPLACE INTO state VALUES (1,?)',(json.dumps(state),))
             if metadata is not None:
                 from crm_replay import metadata_snapshot
@@ -91,6 +105,8 @@ def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,ob
             rows=[json.loads(body) for body, in db.execute('SELECT body FROM rows')]
         try:path.chmod(0o600)
         except OSError:pass
+        state={**state,'_cache_hit':not needs_sync,'_reason':reason}
+        if len(_MEMO)>=8:_MEMO.pop(next(iter(_MEMO)))
         _MEMO[memo_key]=(rows,state)
     rows,state=_MEMO[memo_key]
     date_fields=set()
@@ -101,4 +117,4 @@ def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,ob
     if any(d['无法解析数'] or (d['缺失数'] and object_name=='order') for d in diagnostics):
         raise ValueError('缓存日期校验失败，不能把筛选失败当作零业绩。请运行 python diagnose_crm_data.py 查看安全的日期格式与年份分布。')
     selected=sorted((r for r in rows if matches(r,conditions)),key=lambda r:int(r['id']),reverse=True)
-    return selected[:limit],{'同步方式':state['mode'],'同步时间戳':state['sync'],'缓存记录数':len(rows),'日期校验':diagnostics,'筛选后记录数':len(selected),'删除及权限变更核对':'每24小时全量重建；当前授权变更会使用独立缓存'}
+    return selected[:limit],{'同步方式':'cache' if state.get('_cache_hit') else state['mode'],'上次同步方式':state['mode'],'命中缓存':state.get('_cache_hit',False),'原因':state.get('_reason'),'缓存年龄秒':max(0,round(time.time()-state.get('checked_at',state['sync']))),'缓存有效期秒':ttl,'本次缓存处理毫秒':round((time.monotonic()-started)*1000),'同步时间戳':state.get('checked_at',state['sync']),'增量水位时间戳':state['sync'],'缓存记录数':len(rows),'日期校验':diagnostics,'筛选后记录数':len(selected),'删除及权限变更核对':'每24小时全量重建；当前授权变更会使用独立缓存'}

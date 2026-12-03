@@ -19,7 +19,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-ENUM_LABELS={'审批状态','审批结果','订单状态','合同状态','币种','货币','工单状态','业务类型','工单类型'}
+ENUM_LABELS={'审批状态','审批结果','订单状态','合同状态','币种','货币','工单状态','业务类型','工单类型','工单类型（售后）','工单类型(售后)','售后问题类型','故障类型','问题类型'}
 SAFE_ENUM={'审批通过','审批中','已审批','已批准','审核通过','已通过','未提交','待提交','待审批','撤回','驳回','已驳回','审批拒绝','审批不通过','已取消','取消','正常','有效','已生效','未生效','待生效','执行中','已完成','已签约','生效','履行中','已履行','未取消','未作废','作废','已作废','待指派','待分配','待处理','处理中','未审批','未完结','已关闭','已结案','已完工','CNY','人民币','人民币元','RMB','USD','EUR','售后','客户拜访','交机验机','Approved','approved'}
 FIELD_KEYS=('propertyname','apiKey','apikey','apiName','name')
 OPTION_KEYS=('options','selectitem','selectitems','picklistvalues','enumvalues','values')
@@ -47,14 +47,16 @@ def metadata_snapshot(payload,projection):
     return {'fields':fields}
 
 
-def safe_enum(value):
+def safe_enum(value,aliases=None):
+    aliases=aliases if aliases is not None else {}
     if isinstance(value,dict):
-        return {k:safe_enum(v) for k,v in value.items() if k in ('id','value','code','entityTypeId','label','name','displayName','text') or re.fullmatch(r'\d{1,40}',str(k))}
-    if isinstance(value,list):return [safe_enum(v) for v in value]
+        return {k:safe_enum(v,aliases) for k,v in value.items() if k in ('id','value','code','entityTypeId','label','name','displayName','text') or re.fullmatch(r'\d{1,40}',str(k))}
+    if isinstance(value,list):return [safe_enum(v,aliases) for v in value]
     if value is None or isinstance(value,(bool,int,float)):return value
     text=str(value)
     if text in SAFE_ENUM or re.fullmatch(r'\d{1,40}',text):return text
-    return '未知枚举'
+    if text not in aliases:aliases[text]='枚举样本'+str(len(aliases)+1)
+    return aliases[text]
 
 
 def export_bundle(root,source_index=None):
@@ -69,7 +71,7 @@ def export_bundle(root,source_index=None):
         try:dependencies[package]=version(package)
         except PackageNotFoundError:dependencies[package]='未安装'
     bundle['export_environment']={'python':platform.python_version(),'system':platform.system(),'dependencies':dependencies,'说明':'导出工具运行环境，不保证与单独配置的MCP解释器一致；不包含主机名、用户名或路径'}
-    identity={}
+    identity={};enum_aliases={}
     def reference(category,value):
         if value is None or value=='' or isinstance(value,bool):return value
         if isinstance(value,list):return [reference(category,v) for v in value]
@@ -101,7 +103,7 @@ def export_bundle(root,source_index=None):
             for key,value in row.items():
                 label=labels.get(key,'');lower=key.casefold()
                 if key=='id':item[key]=reference(source,value)
-                elif label in ENUM_LABELS or key in ('caseStatus','entityType'):item[key]=safe_enum(value)
+                elif label in ENUM_LABELS or key in ('caseStatus','entityType'):item[key]=safe_enum(value,enum_aliases)
                 elif any(v in label for v in ('时间','日期')) or lower in ('createdat','updatedat','modifiedat'):
 
                     from crm_dates import date_ms
@@ -109,6 +111,9 @@ def export_bundle(root,source_index=None):
                         if value is not None:date_ms(value)
                         item[key]={k:v for k,v in value.items() if k in ('value','timestamp','$date')} if isinstance(value,dict) else value
                     except ValueError:item[key]='无效日期'
+                elif label in ('工单描述','售后问题描述','问题描述','故障描述') or key=='caseDescription':
+                    from crm_case_analytics import clean_text
+                    item[key]=reference('问题文本',clean_text(value)) if isinstance(value,str) else None
                 elif '客户' in label or key=='caseAccountId':item[key]=reference('客户',value)
                 elif any(v in label for v in ('处理人','服务人员','维修人员','业务员','销售员','销售人员','创建人','负责人','所有者')):item[key]=reference('员工',value)
                 elif label in ('机型','设备型号','机器型号'):item[key]=reference('机型',value)
@@ -130,7 +135,7 @@ def export_bundle(root,source_index=None):
         for field in metadata['fields']:
             field=dict(field)
             for key in list(field):
-                if key.replace('_','').casefold() in OPTION_KEYS:field[key]=safe_enum(field[key])
+                if key.replace('_','').casefold() in OPTION_KEYS:field[key]=safe_enum(field[key],enum_aliases)
             for type_key in ('type','dataType'):
                 if type_key in field:
                     text=str(field[type_key]).casefold()
@@ -143,6 +148,11 @@ def export_bundle(root,source_index=None):
         if source['object'] not in latest or source['snapshot_time']>=latest[source['object']]['snapshot_time']:latest[source['object']]=source
     bundle['sources']=list(latest.values())
     for source in bundle['sources']:source.pop('snapshot_time',None)
+    saved=root/'private_crm'/'settings.json'
+    if saved.is_file():
+        settings=json.loads(saved.read_text('utf-8'));ids=settings.get('aftersales_type_ids',[])
+    else:ids=os.environ.get('AOI_CRM_AFTERSALES_TYPE_IDS','').split(',')
+    bundle['aftersales_type_ids']=[str(value) for value in ids if re.fullmatch('[1-9][0-9]{0,39}',str(value))]
     return bundle
 
 
@@ -189,7 +199,7 @@ def run_bundle(bundle,question,page_size=20):
         result=target(**args)
         return asyncio.run(result) if asyncio.iscoroutine(result) else result
     def no_ai(messages):raise AssertionError('离线回放禁止调用外部AI')
-    with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{'AOI_RAG_API_KEY':'','AOI_RAG_LOCAL':'0','AOI_CRM_CACHE_DIR':tmp,'AOI_CRM_CACHE_RUN':'replay','AOI_CRM_CACHE_FORCE_FULL':'0'}),patch.object(api,'query',query),patch.object(api,'crm_get',get),patch.object(api,'load_token',return_value='synthetic-replay-token'):
+    with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{'AOI_RAG_API_KEY':'','AOI_RAG_LOCAL':'0','AOI_CRM_CACHE_DIR':tmp,'AOI_CRM_CACHE_RUN':'replay','AOI_CRM_CACHE_FORCE_FULL':'0','AOI_CRM_CACHE_REFRESH':'0'}),patch.object(api,'query',query),patch.object(api,'crm_get',get),patch.object(api,'load_token',return_value='synthetic-replay-token'),patch.object(api,'AFTERSALES_TYPE_IDS',tuple(bundle.get('aftersales_type_ids',[]))):
         service=CRMService(tmp,caller=caller,generator=no_ai)
         result=service.query({'id':1,'username':'fixture','role':'admin'},{'question':question,'domain':'contracts'})
     return {'calls':calls,'result':result}
@@ -223,10 +233,10 @@ def check_local(data_dir,question):
     except (OSError,ValueError,SyntaxError):pass
     return {'全年分月链路检查':check,'检查说明':'只验证全年范围、完整月份及扫描；审批币种等业务核实见业绩可确认字段','配置脚本标注版本':configured_version,'导出工具Python版本':platform.python_version(),'版本':json.loads(Path(__file__).with_name('version.json').read_text('utf-8'))['version'],
             '模式':result.get('mode'),'范围说明':result.get('scope'),'实际工具调用':calls,'期间':data.get('期间'),
-            '完整扫描':data.get('完整扫描'),'扫描订单数':data.get('扫描订单数'),'扫描工单数':data.get('扫描工单数'),
+            '完整扫描':data.get('完整扫描'),'扫描订单数':data.get('扫描订单数'),'扫描工单数':data.get('扫描工单数'),'匹配工单数':data.get('匹配工单数'),'来源对象':data.get('来源对象'),'工单月份列表':data.get('月份列表',[]),'问题描述字段':data.get('问题资料',{}).get('描述字段'),'有描述工单数':data.get('问题资料',{}).get('有描述工单数'),
             '月度行数':len(data.get('月度业绩',[])),'返回月份':[r['月份'] for r in data.get('月度业绩',[])],
             '业绩可确认':data.get('业绩可确认'),'需要确认字段':bool(data.get('需要确认工单字段') or data.get('需要确认合同字段')),
-            '日期校验失败':data.get('日期校验失败',False),'缓存记录数':data.get('缓存状态',{}).get('缓存记录数')}
+            '日期校验失败':data.get('日期校验失败',False),'缓存记录数':data.get('缓存状态',{}).get('缓存记录数'),'缓存命中':data.get('缓存状态',{}).get('命中缓存'),'同步方式':data.get('缓存状态',{}).get('同步方式'),'缓存原因':data.get('缓存状态',{}).get('原因'),'阶段耗时':result.get('timings')}
 
 
 def main(argv=None):

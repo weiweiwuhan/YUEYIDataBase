@@ -205,6 +205,8 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
             group=groups['月份'].get((str(year),'CNY',label),[0,Decimal(0)])
             future=(year,number)>(now.year,now.month)
             monthly.append({'月份':label,'币种':'CNY','有效订单数':group[0] if scanned and not future else None,'金额':str(group[1]) if scanned and not future else None,'状态':'尚未到月' if future else '未匹配原始数据，待核对' if not scanned else '已核实' if complete and not issues else '仅已核实小计，非完整业绩'})
+    from crm_periods import monthly_growth
+    monthly_growth(monthly,complete and not issues)
     return {'来源对象':'order','期间':month or f'{start_year}至{end_year}',
             '缓存状态':result.get('缓存状态',{}),'统计口径':'北京时间创建期间内、审批通过且未取消的订单/合同金额；非回款或会计收入。未标币种按用户确认的CNY。',
             '年度扫描覆盖':[{'年度':str(y),'已扫描原始订单数':coverage[str(y)],'原始下单客户数':len(raw_customers[str(y)]),'核实有效下单客户数':sum(1 for yy,cid in customer_counts if yy==str(y)),'无记录结论可确认':complete and scanned>0} for y in range(start_year,end_year+1)],

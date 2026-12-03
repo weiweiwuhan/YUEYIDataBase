@@ -8,7 +8,8 @@ def form(question):
 def validate(value):
     if value is None:return {}
     import re
-    if not isinstance(value,dict) or set(value)-{'metric','month'}:raise ValueError('确认选项无效，请重新选择')
+    if not isinstance(value,dict) or set(value)-{'metric','month','domain'}:raise ValueError('确认选项无效，请重新选择')
+    if 'domain' in value and value['domain'] not in ('contracts','service'):raise ValueError('业务对象确认无效')
     if 'metric' in value and value['metric'] not in METRIC:raise ValueError('金额口径无效')
     if 'month' in value and (not isinstance(value['month'],str) or not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',value['month'])):raise ValueError('月份确认无效')
     return value
