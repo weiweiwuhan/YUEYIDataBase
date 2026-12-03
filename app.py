@@ -387,6 +387,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p.path.startswith('/api/crm/'):
                 c=connect();user=self.require(c,True);c.close();c=None
+                if p.path=='/api/crm/job':self.reply(get_crm_engine().jobs.get(user,parse_qs(p.query).get('id',[''])[0]));return
                 if p.path=='/api/crm/status':self.reply(get_crm_engine().status(user));return
                 if p.path=='/api/crm/types':self.reply(get_crm_engine().types(user));return
                 if p.path=='/api/crm/settings':self.reply(get_crm_engine().settings(user));return
@@ -546,6 +547,7 @@ class Handler(BaseHTTPRequestHandler):
                 user=self.require(c,True);c.close();c=None
                 if n>128000:raise ValueError('CRM查询请求过大')
                 payload=json.loads(self.rfile.read(n) or b'{}')
+                if p.path=='/api/crm/jobs':self.reply(get_crm_engine().jobs.start(user,payload));return
                 if p.path=='/api/crm/query':self.reply(get_crm_engine().query(user,payload));return
                 if p.path=='/api/crm/settings':self.reply(get_crm_engine().save_settings(user,payload));return
                 raise ValueError('未知CRM接口')

@@ -4,7 +4,7 @@ let crmEpoch=0;
 async function crmPage(){
  const epoch=++crmEpoch;
  if(S.auth?.role!=='admin'){$('#content').innerHTML=title('CRM','CRM资料检索','仅管理员可访问');return}
- $('#content').innerHTML=title('CRM ASSISTANT','CRM资料检索','直接描述你的问题，我会理解需求、检索资料并总结。')+`<section class="panel" style="max-width:900px;margin-left:auto;margin-right:auto"><form id="crm-form"><label>检索范围<select name="domain"><option value="contracts">交易管理 · 订单/合同</option><option value="service">服务工单</option></select></label><label>查询问题<textarea name="question" rows="9" style="min-height:220px;resize:vertical" maxlength="2000" required placeholder="例如：查询2026年1月订单；11月业绩多少；2024至2026年业绩变化；今年哪些客户重复下单？"></textarea></label><details id="crm-advanced"><summary>高级筛选（可选）</summary><div class="offline-params"><label>查询类型<select name="mode"><option value="auto">自动理解问题</option><option value="customer">客户工单</option><option value="contract">订单/合同检索</option><option value="analytics">订单业绩统计</option><option value="month">月度工单清单</option><option value="summary">月度售后总结</option></select></label><label>合同关键词<input name="keyword" maxlength="100" placeholder="编号或名称关键词"></label><label>客户全称<input name="customer" maxlength="100" placeholder="客户工单可在此明确指定"></label><label>创建月份<input name="month" type="month"></label><label data-service-filter>业务类型<input name="case_type" value="售后" maxlength="100" list="crm-type-options"><datalist id="crm-type-options"></datalist></label></div><button type="button" data-service-filter id="crm-load-types">读取业务类型</button><p data-service-filter id="crm-type-message" role="status"></p><p class="subtle">明确填写的条件优先；只写“11月”时按当前北京时间所在年份处理，结果会显示具体年月。客户查询也会使用业务类型条件。</p></details><button class="primary" type="submit">发送</button><p id="crm-error" role="alert"></p></form></section><div id="crm-messages" aria-live="polite"></div>`;
+ $('#content').innerHTML=title('CRM ASSISTANT','CRM资料检索','直接描述你的问题，我会理解需求、检索资料并总结。')+`<section class="panel crm-composer"><form id="crm-form"><label>检索范围<select name="domain"><option value="contracts">交易管理 · 订单/合同</option><option value="service">服务工单</option></select></label><label>查询问题<textarea name="question" rows="6" maxlength="2000" required placeholder="例如：查询2026年1月订单；11月业绩多少；2024至2026年业绩变化；今年哪些客户重复下单？"></textarea></label><details id="crm-advanced"><summary>高级筛选（可选）</summary><div class="offline-params"><label>查询类型<select name="mode"><option value="auto">自动理解问题</option><option value="customer">客户工单</option><option value="contract">订单/合同检索</option><option value="analytics">订单业绩统计</option><option value="month">月度工单清单</option><option value="summary">月度售后总结</option></select></label><label>合同关键词<input name="keyword" maxlength="100" placeholder="编号或名称关键词"></label><label>客户全称<input name="customer" maxlength="100" placeholder="客户工单可在此明确指定"></label><label>创建月份<input name="month" type="month"></label><label data-service-filter>业务类型<input name="case_type" value="售后" maxlength="100" list="crm-type-options"><datalist id="crm-type-options"></datalist></label></div><button type="button" data-service-filter id="crm-load-types">读取业务类型</button><p data-service-filter id="crm-type-message" role="status"></p><p class="subtle">明确填写的条件优先；只写“11月”时按当前北京时间所在年份处理，结果会显示具体年月。客户查询也会使用业务类型条件。</p></details><button class="primary" type="submit">发送</button><p id="crm-error" role="alert"></p></form></section><div id="crm-messages" aria-live="polite"></div>`;
  const updateDomain=()=>{const contracts=$('#crm-form [name=domain]').value==='contracts';document.querySelectorAll('[data-service-filter]').forEach(node=>node.hidden=contracts)};
  $('#crm-form [name=domain]').onchange=updateDomain;updateDomain();
  let blockedPayload=null;
@@ -33,16 +33,37 @@ async function crmPage(){
  let busy=false;
  async function submit(payload){
   if(busy)return;busy=true;form.querySelector('[type=submit]').disabled=true;$('#crm-error').textContent='正在理解问题并处理…';
-  try{const result=await request('/api/crm/query',{...payload,context:conversation.slice(-6)});if(epoch!==crmEpoch||page!=='crm'||S.auth?.role!=='admin')return;
-   const article=document.createElement('article');article.className='panel';
+  const article=document.createElement('article');article.className='panel crm-response';
+  article.innerHTML=`<h3>${esc(payload.question)}</h3><div class="crm-process" role="status"><strong>执行进度</strong><ol><li>正在提交查询任务…</li></ol><span data-elapsed></span></div>`;
+  $('#crm-messages').prepend(article);while($('#crm-messages').children.length>10)$('#crm-messages').lastElementChild.remove();
+  article.scrollIntoView({behavior:'smooth',block:'nearest'});
+  const started=Date.now();
+  try{const job=await request('/api/crm/jobs',{...payload,context:conversation.slice(-6)});
+   let status;
+   while(true){
+    if(epoch!==crmEpoch||page!=='crm'||S.auth?.role!=='admin')return;
+    status=await request('/api/crm/job?id='+encodeURIComponent(job.job_id));
+    if(epoch!==crmEpoch||page!=='crm'||S.auth?.role!=='admin')return;
+    article.querySelector('ol').innerHTML=(status.events||[]).map(item=>`<li>${esc(item.message)} <small>${esc(item.elapsed_seconds)}秒</small></li>`).join('');
+    article.querySelector('[data-elapsed]').textContent='已用时 '+Math.round((Date.now()-started)/1000)+' 秒 · 后台自动分页中';
+    if(status.status==='error')throw Error(status.error);
+    if(status.status==='done')break;
+    await new Promise(resolve=>setTimeout(resolve,1000));
+   }
+   const result=status.result;if(epoch!==crmEpoch||page!=='crm'||S.auth?.role!=='admin')return;
+
    article.innerHTML=`<p><strong>问题：</strong>${esc(payload.question)}</p><p class="subtle">${esc(result.mode==='ai'?'AI总结':result.mode==='clarify'?'需要补充':result.mode==='capabilities'||result.mode==='general'?'直接回答':result.mode==='unsupported'?'能力说明':'检索结果')} ${esc(result.plan?.month||'')} · ${esc(result.queried_at?new Date(result.queried_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'')}</p><p><strong>${esc(result.scope||'')}</strong></p><p class="subtle">${esc(result.plan?.understanding||'')}</p><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(result.answer)}</div><details><summary>查看本次 CRM 原始依据</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:600px;overflow:auto"></pre></details>`;
    article.querySelector('pre').textContent=JSON.stringify(result.data,null,2);
+   if(Array.isArray(result.data?.['合同'])){
+    const listing=document.createElement('details');listing.className='crm-order-list';listing.open=true;
+    const rows=result.data['合同'];listing.innerHTML=`<summary>订单列表 · ${rows.length} 条 · ${result.data['完整扫描']?'已读取全部分页':'扫描尚未完整'}</summary><div style="max-height:500px;overflow:auto"><table><thead><tr><th>编号</th><th>客户</th><th>创建时间</th><th>金额原值</th><th>审批状态</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${esc(row['合同编号']||row['合同ID']||'')}</td><td>${esc(typeof row['客户']==='object'?JSON.stringify(row['客户']):row['客户']||row['客户ID']||'')}</td><td>${esc(row['创建时间']||'')}</td><td>${esc(row['合同金额']??'')}</td><td>${esc(typeof row['审批状态']==='object'?JSON.stringify(row['审批状态']):row['审批状态']??'')}</td></tr>`).join('')}</tbody></table></div>`;article.append(listing);
+   }
    if(!result.data||!Object.keys(result.data).length)article.querySelector('details').remove();
    conversation.push({role:'user',content:payload.question.slice(0,2000)},{role:'assistant',content:(result.answer+'\n查询条件：'+JSON.stringify({...result.plan,next_cursor:result.data?.['下一页游标']})).slice(0,3000)});
    if(result.data?.['需要确认业务类型']){blockedPayload={...payload};const choose=document.createElement('button');choose.textContent='读取并选择业务类型';choose.onclick=()=>{$('#crm-advanced').open=true;$('#crm-load-types').click()};article.append(choose)}
-   if(result.data?.['还有下一页']&&result.data?.['下一页游标']){const more=document.createElement('button');more.textContent='继续读取下一页（本次结果仅为一页）';more.onclick=()=>submit({...payload,...result.plan,before_id:result.data['下一页游标']});article.append(more)}
-   $('#crm-messages').append(article);while($('#crm-messages').children.length>10)$('#crm-messages').firstElementChild.remove();$('#crm-error').textContent='';
-  }catch(e){if(epoch===crmEpoch&&page==='crm')$('#crm-error').textContent=e.message}finally{busy=false;if(epoch===crmEpoch&&page==='crm')form.querySelector('[type=submit]').disabled=false}
+
+   const log=document.createElement('details');log.className='crm-process';log.innerHTML='<summary>查看执行进度</summary><ol>'+status.events.map(item=>`<li>${esc(item.message)} · ${esc(item.elapsed_seconds)}秒</li>`).join('')+'</ol>';article.prepend(log);$('#crm-error').textContent='';
+  }catch(e){if(epoch===crmEpoch&&page==='crm'){$('#crm-error').textContent=e.message;article.innerHTML='<p role="alert">'+esc(e.message)+'</p>'}}finally{busy=false;if(epoch===crmEpoch&&page==='crm')form.querySelector('[type=submit]').disabled=false}
  }
  form.onsubmit=e=>{e.preventDefault();submit(Object.fromEntries(new FormData(form)))};
 }

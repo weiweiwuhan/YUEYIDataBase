@@ -83,3 +83,19 @@ class OrderRoutes(unittest.TestCase):
     def test_statistics_preserve_keyword_filter(self):
         self.service.query(fixtures.ADMIN,{'question':'11月业绩多少','domain':'contracts','keyword':'SO-TEST'})
         self.assertEqual(self.calls[-1][1]['keyword'],'SO-TEST')
+
+class CohortTests(unittest.TestCase):
+    def test_intersection_is_computed_before_top_list_and_months_cover_year(self):
+        rows=[]
+        for year in (2024,2025,2026):
+            rows.append(record(str(year),str(year),创建时间=f'{year}-01-01T08:00:00+08:00'))
+        # Many high-value one-year customers must not hide the consistent customer.
+        for n in range(40):rows.append(record(str(5000+n),'100000',客户ID=str(8000+n)))
+        page=unittest.mock.Mock(return_value={'合同':rows,'还有下一页':False})
+        with patch.dict('os.environ',{'AOI_CRM_ORDER_APPROVED_VALUES':'','AOI_CRM_ORDER_APPROVAL_IMPLIES_ACTIVE':''}):
+            result=analyze(page,lambda path:{},2024,2026)
+        cohort=result['跨年连续购买客户']
+        self.assertEqual(cohort['满足每年购买的客户数'],1)
+        self.assertEqual(cohort['按累计金额排名'][0]['累计订单数'],3)
+        self.assertEqual(cohort['按累计金额排名'][0]['累计金额'],'6075')
+        self.assertEqual(result['年度扫描覆盖'][0]['已扫描原始订单数'],1)

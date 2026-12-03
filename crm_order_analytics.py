@@ -37,7 +37,7 @@ def money(value):
     return result
 
 
-def analyze(page, get_metadata, start_year, end_year, month=None, customer_name='', keyword=''):
+def analyze(page, get_metadata, start_year, end_year, month=None, customer_name='', keyword='', resolver=None, progress=None):
     if type(start_year) is not int or type(end_year) is not int or not 2000 <= start_year <= end_year <= 2099 or end_year-start_year > 9:
         raise ValueError('统计年份须为2000至2099，单次最多10年')
     if month and (not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])', month) or not start_year <= int(month[:4]) <= end_year):
@@ -50,7 +50,7 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
     active_codes = codes('AOI_CRM_ORDER_ACTIVE_VALUES')
     approved_active = os.environ.get('AOI_CRM_ORDER_APPROVAL_IMPLIES_ACTIVE') == '1'
     groups = {name: defaultdict(lambda: [0, Decimal(0), Decimal(0), 0])
-              for name in ('年度', '客户', '机型', '业务员')}
+              for name in ('年度', '月份', '客户', '机型', '业务员')}
     totals = defaultdict(lambda: [0, Decimal(0)])
     totals['CNY']
     names={}
@@ -60,11 +60,12 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
     cursor = None
     complete = False
     scanned = 0
-    deadline = time.monotonic()+35
-    for _ in range(200):
+    deadline = time.monotonic()+1200
+    coverage=Counter()
+    for _ in range(20000):
         if time.monotonic() >= deadline:break
         try:
-            result = page(month, customer_name, keyword, 50, cursor, metadata=metadata, period=period)
+            result = page(month, customer_name, keyword, 50, cursor, metadata=metadata, period=period, resolve_names=False, progress=progress)
         except Exception:
             issues['分页请求失败'] += 1
             break
@@ -80,6 +81,8 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
                 continue
             seen.add(key)
             scanned += 1
+            try:coverage[str(datetime.fromisoformat(record['创建时间']).astimezone(TZ).year)] += 1
+            except (KeyError,ValueError,TypeError):pass
             approval = scalar(record.get('审批状态'))
             raw = scalar(record.get('审批状态原值', approval))
             status_samples[(raw,approval,scalar(record.get('订单状态原值',record.get('订单状态'))),scalar(record.get('订单状态')))] += 1
@@ -120,7 +123,7 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
             if customer_id:
                 customer_counts[(year, customer_id)] += 1
                 names[customer_id]=scalar(record.get('客户')) or customer_id
-            dimensions = {'年度':year, '客户':customer_id, '机型':scalar(record.get('机型')), '业务员':scalar(record.get('业务员'))}
+            dimensions = {'年度':year,'月份':record['创建时间'][:7], '客户':customer_id, '机型':scalar(record.get('机型')), '业务员':scalar(record.get('业务员'))}
             for dimension, label in dimensions.items():
                 if not label:
                     missing[dimension] += 1
@@ -130,6 +133,7 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
                 group[1] += amount
                 if quantity is not None:group[2] += quantity
                 else:group[3] += 1
+        if progress:progress(scanned,f'已扫描 {scanned} 条订单，正在核验及跨年聚合')
         if result.get('还有下一页') is False:
             complete=True
             break
@@ -138,14 +142,27 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
             issues['分页游标无效'] += 1
             break
         cursor=next_id
+    cohort=[]
+    for cid in {cid for _,cid in customer_counts}:
+        purchases=[groups['客户'].get((str(y),'CNY',cid)) for y in range(start_year,end_year+1)]
+        if not all(purchases):continue
+        cohort.append({'客户ID':cid,'客户':names.get(cid,cid),'购买年份':list(range(start_year,end_year+1)),
+                       '累计订单数':sum(v[0] for v in purchases),'累计金额':str(sum((v[1] for v in purchases),Decimal(0))),
+                       '累计机器台数':str(sum((v[2] for v in purchases),Decimal(0))) if not any(v[3] for v in purchases) else None})
+    cohort.sort(key=lambda r:(-Decimal(r['累计金额']),r['客户ID']))
+    if resolver:
+        priority=[r['客户ID'] for r in cohort[:30]]
+        priority.extend(cid for (_,cid),n in sorted(customer_counts.items(),key=lambda item:-item[1])[:60])
+        names.update(resolver(list(dict.fromkeys(priority))))
+        for r in cohort:r['客户']=names.get(r['客户ID'],r['客户ID'])
     output={}
     truncation={}
     for dimension, values in groups.items():
         ordered=sorted(values.items(), key=lambda item:(-item[1][1],item[0]))
         output[dimension]=[{'年度':y,'币种':c,'分组':label,'名称':names.get(label,label) if dimension=='客户' else label,'有效订单数':v[0],'金额':str(v[1]),
                             '机器台数':str(v[2]) if v[3]==0 else None,'缺少有效台数的订单数':v[3]}
-                           for (y,c,label),v in ordered[:30]]
-        truncation[dimension]=len(ordered)>30
+                           for (y,c,label),v in (ordered[:120] if dimension in ('年度','月份') else ordered[:30])]
+        truncation[dimension]=len(ordered)>(120 if dimension in ('年度','月份') else 30)
     repurchase=[]
     for year in range(start_year,end_year+1):
         counts=[count for (y,_),count in customer_counts.items() if y==str(year)]
@@ -160,7 +177,10 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
         yearly.append({'年度':str(year),'币种':'CNY','已核实金额':str(value),'同比变化率':str((value-previous)/previous) if previous and complete and not issues else None})
         previous=value
     return {'来源对象':'order','期间':month or f'{start_year}至{end_year}',
-            '统计口径':'北京时间创建期间内、审批通过且未取消的订单/合同金额；非回款或会计收入。未标币种按用户确认的CNY。',
+            '缓存状态':result.get('缓存状态',{}),'统计口径':'北京时间创建期间内、审批通过且未取消的订单/合同金额；非回款或会计收入。未标币种按用户确认的CNY。',
+            '年度扫描覆盖':[{'年度':str(y),'已扫描原始订单数':coverage[str(y)],'无记录结论可确认':complete} for y in range(start_year,end_year+1)],
+            '跨年连续购买客户':{'统计完整':complete and not issues and not missing['客户'],'满足每年购买的客户数':len(cohort),'按累计金额排名':cohort[:30],'按累计订单数排名':sorted(cohort,key=lambda r:(-r['累计订单数'],r['客户ID']))[:30],
+                '按累计机器台数排名':sorted((r for r in cohort if r['累计机器台数'] is not None),key=lambda r:(-Decimal(r['累计机器台数']),r['客户ID']))[:30],'台数排名可确认':complete and not issues and all(r['累计机器台数'] is not None for r in cohort),'排名列表截断':len(cohort)>30,'口径':'先在完整客户年度聚合中求每年均有有效订单的交集，再按累计金额排名；订单数、金额、机器台数分别返回，不混用。'},
             '完整扫描':complete,'扫描订单数':scanned,'业绩可确认':complete and not issues,
             '已核实有效订单小计':[{ '币种':c,'有效订单数':v[0],'金额':str(v[1])} for c,v in totals.items()],
             '状态取值核对':[{'审批原值':a,'审批名称':b,'订单状态原值':c,'订单状态名称':d,'条数':n} for (a,b,c,d),n in status_samples.most_common(30)],'待核实订单原因':dict(issues),'已排除订单':dict(excluded),'分组统计':output,'分组列表截断':truncation,

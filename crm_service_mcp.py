@@ -17,10 +17,10 @@ from typing import Any
 from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlsplit
 
 import requests
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.16.0"
+MCP_SCRIPT_VERSION = "1.17.0"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -711,7 +711,7 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
 
 
 
-def contract_page(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None, metadata=None, period=None) -> dict[str, Any]:
+def contract_page(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None, metadata=None, period=None, resolve_names=True, progress=None) -> dict[str, Any]:
     """检索交易管理的order合同对象，按创建月份、客户和文本关键词筛选，游标分页。"""
     if type(page_size) is not int or not 1<=page_size<=50:raise ValueError('每页条数必须为1到50')
     payload=metadata if metadata is not None else crm_get('/rest/data/v2.0/xobjects/order/description')
@@ -762,10 +762,15 @@ def contract_page(month: str | None = None, customer_name: str = '', keyword: st
         keys=[fields[k] for k in ('合同编号','合同名称') if k in fields]
         conditions.append('('+' or '.join(key+" like '%"+keyword+"%'" for key in keys)+')')
     conditions=page_conditions(conditions,before_id)
-    rows=query('order',tuple(dict.fromkeys(('id',*fields.values()))),conditions,page_size+1)
+    projection=tuple(dict.fromkeys(('id',*fields.values())))
+    cache_info={}
+    if os.environ.get('AOI_CRM_CACHE_DIR'):
+        from crm_order_cache import read
+        rows,cache_info=read(os.environ['AOI_CRM_CACHE_DIR'],load_token(),projection,fields.get('修改时间'),query,conditions,page_size+1,progress=progress)
+    else:rows=query('order',projection,conditions,page_size+1)
     page=rows[:page_size]
     cursor=next_cursor(page,before_id) if len(rows)>page_size else None
-    names=customer_names([row.get(fields.get('客户')) for row in page]) if '客户' in fields else {}
+    names=customer_names([row.get(fields.get('客户')) for row in page]) if '客户' in fields and resolve_names else {}
     records=[]
     dates=month_filters(month) if month else None
     from datetime import datetime as _dt
@@ -797,20 +802,36 @@ def contract_page(month: str | None = None, customer_name: str = '', keyword: st
                 value=options.get(str(value),value)
             record[display]=value
         records.append(record)
-    return {'来源对象':'order','月份':month,'日期口径':'合同创建时间，北京时间' if month else '未限定月份，按内部ID降序分页',
+    return {'缓存状态':cache_info,'来源对象':'order','月份':month,'日期口径':'合同创建时间，北京时间' if month else '未限定月份，按内部ID降序分页',
             '本页条数':len(records),'还有下一页':cursor is not None,'下一页游标':cursor,'合同':records,
             '范围说明':'本页合同记录；有下一页时并非全量。金额仅按接口原值展示，不作为销售收入或跨币种合计。'}
 
-@mcp.tool(annotations=READ_ONLY)
-def list_contracts(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None) -> dict[str, Any]:
+def progress_reporter(ctx):
+    def report(count,message):
+        if ctx is None:return
+        import anyio
+        try:anyio.from_thread.run(ctx.report_progress,float(count),None,message)
+        except Exception:pass  # Display progress must never invalidate a CRM query.
+    return report
+
+def list_contracts(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None, ctx: Context = None) -> dict[str, Any]:
     """按创建月份、客户、关键词分页检索order订单/合同主表。"""
-    return contract_page(month,customer_name,keyword,page_size,before_id)
+    return contract_page(month,customer_name,keyword,page_size,before_id,progress=progress_reporter(ctx))
+
+@mcp.tool(name='list_contracts',annotations=READ_ONLY)
+async def list_contracts_tool(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None, ctx: Context = None) -> dict[str, Any]:
+    """自动分页任务的订单清单读取步骤；缓存同步进度实时返回调用方。"""
+    import anyio
+    from functools import partial
+    return await anyio.to_thread.run_sync(partial(list_contracts,month,customer_name,keyword,page_size,before_id,ctx))
 
 @mcp.tool(annotations=READ_ONLY)
-def analyze_orders(start_year: int, end_year: int, month: str | None = None, customer_name: str = '', keyword: str = '') -> dict[str, Any]:
+async def analyze_orders(start_year: int, end_year: int, month: str | None = None, customer_name: str = '', keyword: str = '', ctx: Context = None) -> dict[str, Any]:
     """跨页扫描order主表，按审批通过且未取消口径，统计人民币业绩及客户/年度/机型/业务员。"""
     from crm_order_analytics import analyze
-    return analyze(contract_page,crm_get,start_year,end_year,month,customer_name,keyword)
+    import anyio
+    from functools import partial
+    return await anyio.to_thread.run_sync(partial(analyze,contract_page,crm_get,start_year,end_year,month,customer_name,keyword,resolver=customer_names,progress=progress_reporter(ctx)))
 
 
 def main():

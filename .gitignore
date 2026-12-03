@@ -4,3 +4,6 @@ __pycache__/
 .env
 data/
 reports/
+
+# Local sensitive CRM settings and cache
+private_crm/
