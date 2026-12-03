@@ -65,6 +65,19 @@ python crm_service_mcp.py --login
 
 如果当前命令停在 `Client ID:` 输入提示，可先按Ctrl+C退出，更新代码后再执行带 `--save-client` 的新命令。现有版本不支持该参数时需要先更新到1.13.3。
 
+## 换Token提示HTTP 200但失败（1.13.4）
+
+HTTP成功不等于OAuth授权成功。对照已成功的独立脚本，本版本使用相同的授权地址、表单参数、回调地址和 `requests.Session` 换Token；仍要求响应顶层有有效 `access_token` 和正数 `expires_in`，不会猜测Token或过期时间。
+
+授权失败时，命令会显示经过脱敏的 `error`、`error_description`、`errorCode`、`errcode`、`code`、`msg` 等业务错误字段及已识别字段名，隐藏Client ID、Secret、授权码及Token，不输出整个响应。
+
+- `invalid_client` / `Bad client credentials`：核对同一销售易开放平台应用的Client ID和Secret；若使用保存项，可运行 `python crm_service_mcp.py --login --replace-client` 重新输入。应用Secret与CRM登录密码不同。
+- `invalid_grant` / 授权码错误：重新执行登录，通过浏览器取得新的授权码；不要复用旧码。
+- 回调地址错误：核对开放平台登记地址与脚本的 `http://127.0.0.1:8765/oauth/callback` 一致。
+- 没有 `access_token` 或没有有效 `expires_in`：未保存Token，按提示的字段确认响应格式，不将HTTP 200视为授权成功。
+
+更新代码后重新运行原登录命令。如果仍失败，可提供新的脱敏业务错误行；不需要发送Secret或完整Token响应。参考脚本只用于核对实现，实际应用凭据和工单ID未加入仓库。云端未执行用户真实授权，最终原因仍以本机销售易业务响应为准。
+
 ## 登录与故障诊断（1.13.2）
 
 网页管理员登录只控制入口访问。销售易OAuth授权是另一件事，目前在运行网页的Windows电脑上执行 `python crm_service_mcp.py --login` 完成，网页没有内嵌CRM授权界面。命令要求的Client ID/Client Secret是销售易开放平台应用凭据，不是CRM账号密码；这些不需要配入网页环境变量，Token由Windows凭据管理器保存。授权和网页须使用同一Windows用户、同一MCP Python。

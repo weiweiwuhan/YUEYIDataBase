@@ -1,6 +1,10 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.3
+AOI DATAS · 岳一科技数据资产中枢 V1.13.4
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.4 OAuth换Token诊断
+- 对齐成功参考脚本的换Token请求，HTTP 200失败时显示脱敏业务错误。
+- 校验access_token和expires_in，失败不覆盖有效授权；参考文件凭据不进入仓库。
 
 1.13.3 CRM应用凭据免重复输入
 - 首次--login --save-client，授权成功后保存到Windows凭据管理器。

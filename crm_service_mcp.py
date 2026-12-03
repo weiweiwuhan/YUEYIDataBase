@@ -12,7 +12,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlsplit
 
 import requests
 from mcp.server.fastmcp import FastMCP
@@ -120,6 +120,70 @@ def saved_client(store):
     return client_id, client_secret
 
 
+
+def oauth_error(response, payload, hidden=()):
+    """Only selected error fields are reported; never dump the OAuth payload."""
+    secrets_to_hide = list(hidden)
+    if isinstance(payload, dict):
+        secrets_to_hide += [payload.get(k) for k in ('access_token', 'refresh_token', 'client_secret', 'client_id', 'code')
+                           if k != 'code']
+    def redact(value):
+        text = str(value)
+        for secret in secrets_to_hide:
+            if isinstance(secret, str) and secret:
+                for variant in sorted({secret, quote(secret, safe=''), quote_plus(secret)}, key=len, reverse=True):
+                    text = text.replace(variant, '[已隐藏]')
+        text = re.sub(r'(?i)((?:access_token|refresh_token|client_secret|authorization|code)\s*[=:]\s*)[^\s,;&]+', r'\1[已隐藏]', text)
+        return ''.join(c if c >= ' ' else ' ' for c in text)[:240]
+    parts = [f'换 Token 失败，HTTP {response.status_code}。']
+    if not isinstance(payload, dict):
+        return ''.join(parts) + '响应不是JSON对象，未显示响应正文。请检查销售易接口或网络代理。'
+    fields = ('error', 'error_description', 'errorCode', 'errcode', 'code', 'msg', 'message')
+    diagnostics = []
+    for key in fields:
+        value = payload.get(key)
+        if isinstance(value, (str, int)) and not isinstance(value, bool):
+            diagnostics.append(key + ': ' + redact(value))
+    if diagnostics:
+        parts.append('业务响应：' + '；'.join(diagnostics) + '。')
+    else:
+        parts.append('响应未提供有效access_token。')
+    known = [key for key in ('access_token','expires_in','token_type','instance_uri','data','result',*fields) if key in payload]
+    parts.append('已识别字段：' + (', '.join(known) or '无') + '。')
+    details = ' '.join(str(payload.get(k, '')) for k in fields).lower()
+    if any(x in details for x in ('invalid_client','bad client','client authentication','client secret')):
+        parts.append('请核对同一开放平台应用的Client ID和Secret；更换已保存凭据使用 --login --replace-client。')
+    elif 'redirect' in details:
+        parts.append('请核对开放平台登记的回调地址与本机REDIRECT_URI一致。')
+    elif any(x in details for x in ('invalid_grant','authorization code','expired code')):
+        parts.append('授权码可能无效、过期或已使用，请重新执行登录获取新授权码，不要复用旧码。')
+    return ''.join(parts)
+
+
+def exchange_token(session, client_id, client_secret, code):
+    response = session.post(
+        TOKEN_URL,
+        data={'grant_type': 'authorization_code', 'client_id': client_id,
+              'client_secret': client_secret, 'redirect_uri': REDIRECT_URI, 'code': code},
+        timeout=REQUEST_TIMEOUT, allow_redirects=False,
+    )
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    token = payload.get('access_token') if isinstance(payload, dict) else None
+    # HTTP 200 can still contain an OAuth business error. Never save it as a token.
+    if (not response.ok or not isinstance(token, str) or not token.strip()
+            or payload.get('error') not in (None, '', False)):
+        raise RuntimeError(oauth_error(response, payload, (client_id, client_secret, code)))
+    try:
+        lifetime = float(payload['expires_in'])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError('Token响应缺少有效expires_in；未保存Token，请核对销售易返回的过期时间字段。') from None
+    if isinstance(payload['expires_in'], bool) or not math.isfinite(lifetime) or lifetime <= 0:
+        raise RuntimeError('Token过期时间无效；未保存Token。')
+    return token, lifetime
+
 def login(save_client=False, replace_client=False):
     store = credential_store()
     previous = None if replace_client else saved_client(store)
@@ -132,28 +196,10 @@ def login(save_client=False, replace_client=False):
     if not client_id or not client_secret:
         raise RuntimeError("Client ID 和 Client Secret 都需要填写。")
     code = authorize(client_id)
-    response = requests.post(
-        TOKEN_URL,
-        data={
-            "grant_type": "authorization_code",
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "redirect_uri": REDIRECT_URI,
-            "code": code,
-        },
-        timeout=REQUEST_TIMEOUT,
-        allow_redirects=False,
-    )
-    payload = read_json(response, "换 Token")
-    token = payload.get("access_token")
-    if not response.ok or not isinstance(token, str) or not token:
-        raise RuntimeError(f"换 Token 失败，HTTP {response.status_code}。")
-    try:
-        lifetime = float(payload["expires_in"])
-    except (KeyError, TypeError, ValueError):
-        raise RuntimeError("Token 响应缺少有效的过期时间。") from None
-    if not math.isfinite(lifetime) or lifetime <= 0:
-        raise RuntimeError("Token 过期时间无效。")
+    # Match the verified standalone scripts: form-encoded OAuth exchange through
+    # a requests.Session, with identical redirect URI and no redirects/retries.
+    with requests.Session() as session:
+        token, lifetime = exchange_token(session, client_id, client_secret, code)
 
     store.set_password(CREDENTIAL_SERVICE, CREDENTIAL_ENTRY, json.dumps({
         "token": token,

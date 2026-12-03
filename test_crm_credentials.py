@@ -20,7 +20,7 @@ class RememberClientTests(unittest.TestCase):
 
     def login(self,save=False,replace=False,no_prompt=False):
         output=io.StringIO()
-        with patch.object(self.server,'credential_store',return_value=self.store),patch.object(self.server,'authorize',return_value='authorization-code-test-only') as authorize,patch.object(self.server.requests,'post',return_value=self.response),patch('builtins.input',side_effect=AssertionError('Must not ask again') if no_prompt else ['CLIENT-ID-TEST-ONLY']),patch.object(self.server.getpass,'getpass',side_effect=AssertionError('Must not ask again') if no_prompt else ['SECRET-TEST-ONLY']),contextlib.redirect_stdout(output):
+        with patch.object(self.server,'credential_store',return_value=self.store),patch.object(self.server,'authorize',return_value='authorization-code-test-only') as authorize,patch.object(self.server.requests.Session,'post',return_value=self.response),patch('builtins.input',side_effect=AssertionError('Must not ask again') if no_prompt else ['CLIENT-ID-TEST-ONLY']),patch.object(self.server.getpass,'getpass',side_effect=AssertionError('Must not ask again') if no_prompt else ['SECRET-TEST-ONLY']),contextlib.redirect_stdout(output):
             self.server.login(save_client=save,replace_client=replace)
         text=output.getvalue()
         for value in ('CLIENT-ID-TEST-ONLY','SECRET-TEST-ONLY','TOKEN-TEST-ONLY'):

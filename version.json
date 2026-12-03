@@ -1,5 +1,5 @@
 {
-  "version": "1.13.3",
-  "updated_at": "2026-12-03T05:41:37+00:00",
-  "changes": "CRM支持将应用Client ID和Secret保存到Windows凭据管理器，后续授权自动复用，支持替换与删除"
+  "version": "1.13.4",
+  "updated_at": "2026-12-03T05:50:44+00:00",
+  "changes": "对齐参考脚本OAuth换Token流程，HTTP200业务失败显示脱敏错误与处理提示，严格校验Token和过期时间"
 }
