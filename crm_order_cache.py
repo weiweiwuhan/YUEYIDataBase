@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
+from datetime import datetime,timezone,timedelta
 
 _MEMO={}
 
@@ -22,8 +23,15 @@ def matches(row, conditions):
             actual=row.get(field)
             if isinstance(actual,dict):actual=actual.get('id')
             try:actual=int(actual);value=int(value)
-            except (ValueError,TypeError):return False
+            except (ValueError,TypeError):
+                try:
+                    parsed=datetime.fromisoformat(str(actual));parsed=parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone(timedelta(hours=8)))
+                    actual=int(parsed.timestamp()*1000);value=int(value)
+                except (ValueError,TypeError,OverflowError):return False
             if not {'>=':actual>=value,'<':actual<value,'=':actual==value}[op]:return False
+        elif (membership:=re.fullmatch(r'(\w+) in \(([0-9,]+)\)',condition)):
+            actual=row.get(membership[1]);actual=actual.get('id',actual.get('value')) if isinstance(actual,dict) else actual
+            if str(actual) not in membership[2].split(','):return False
         elif condition.startswith('(') and condition.endswith(')'):
             parts=condition[1:-1].split(' or ')
             checks=[re.fullmatch(r"(\w+) like '%([^']*)%'",part) for part in parts]
@@ -33,15 +41,16 @@ def matches(row, conditions):
     return True
 
 
-def read(directory,token,fields,modified,fetch,conditions,limit,progress=None):
+def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,object_name='order'):
+    if object_name not in ('order','serviceCase'):raise ValueError('未开放的缓存对象')
     fingerprint=hashlib.sha256(token.encode()).hexdigest()
-    signature=hashlib.sha256(json.dumps([fields,modified]).encode()).hexdigest()
+    signature=hashlib.sha256(json.dumps(['exhaust-until-empty-v2',object_name,fields,modified]).encode()).hexdigest()
     memo_key=(str(directory),fingerprint,signature)
     if memo_key not in _MEMO:
         root=Path(directory);root.mkdir(parents=True,exist_ok=True)
         try:root.chmod(0o700)
         except OSError:pass
-        path=root/(fingerprint+'.sqlite3')
+        path=root/((object_name+'-' if object_name!='order' else '')+fingerprint+'.sqlite3')
         with sqlite3.connect(path,timeout=1320) as db:
             db.execute('CREATE TABLE IF NOT EXISTS rows (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, body TEXT NOT NULL)')
@@ -52,20 +61,20 @@ def read(directory,token,fields,modified,fetch,conditions,limit,progress=None):
             run=os.environ.get('AOI_CRM_CACHE_RUN','')
             if not run or state.get('run')!=run or state.get('signature')!=signature:
                 now=time.time()
-                full=not state or state.get('signature')!=signature or now-state.get('full',0)>=86400 or not modified
+                full=not state or state.get('signature')!=signature or now-state.get('full',0)>=86400 or not modified or os.environ.get('AOI_CRM_CACHE_FORCE_FULL')=='1'
                 if full:db.execute('DELETE FROM rows')
                 filters=[] if full else [f"{modified} >= {max(0,int((state['sync']-300)*1000))}"]
                 cursor=None
                 for page_number in range(20000):
                     if time.time()-now>1200:raise RuntimeError('CRM缓存同步超时；本次未更新缓存，请重试')
-                    batch=fetch('order',fields,filters+([f'id < {cursor}'] if cursor else []),100)
+                    batch=fetch(object_name,fields,filters+([f'id < {cursor}'] if cursor else []),100)
+                    if not batch:break
                     for row in batch:
                         key=str(row.get('id',''))
                         if not re.fullmatch('[1-9][0-9]*',key):raise RuntimeError('CRM缓存同步缺少有效ID')
                         if cursor and int(key)>=int(cursor):raise RuntimeError('CRM同步游标未推进')
                         db.execute('INSERT OR REPLACE INTO rows VALUES (?,?)',(key,json.dumps(row,ensure_ascii=False)))
                     if progress:progress((page_number+1)*100,f'正在同步CRM缓存：已读取第{page_number+1}页（'+('首次/定期全量' if full else '增量更新')+'）')
-                    if len(batch)<100:break
                     next_id=min(int(row['id']) for row in batch)
                     if cursor and next_id>=int(cursor):raise RuntimeError('CRM同步分页异常')
                     cursor=str(next_id)

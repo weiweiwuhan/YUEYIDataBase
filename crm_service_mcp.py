@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.17.0"
+MCP_SCRIPT_VERSION = "1.18.0"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -832,6 +832,15 @@ async def analyze_orders(start_year: int, end_year: int, month: str | None = Non
     import anyio
     from functools import partial
     return await anyio.to_thread.run_sync(partial(analyze,contract_page,crm_get,start_year,end_year,month,customer_name,keyword,resolver=customer_names,progress=progress_reporter(ctx)))
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def analyze_service_cases(month: str | None = None, status: str = '', employee: str = '', time_basis: str = 'created', case_type: str = '全部服务工单', customer_name: str = '', ctx: Context = None) -> dict[str, Any]:
+    """售后工单状态队列、客户排名和员工月度完成量；字段从元数据核验。"""
+    import anyio
+    from functools import partial
+    from crm_case_analytics import analyze
+    return await anyio.to_thread.run_sync(partial(analyze,sys.modules[__name__],month,status,employee,time_basis,case_type,customer_name,progress_reporter(ctx)))
 
 
 def main():

@@ -15,21 +15,21 @@ class CacheTests(unittest.TestCase):
     def read(self,fetch,token='fake-token'):
         return cache.read(self.tmp.name,token,self.fields,'modifiedAt',fetch,['createdAt >= 10'],50)
     def test_full_then_incremental_updates_existing_record_and_new(self):
-        fetch=Mock(return_value=[{'id':'9','createdAt':11,'amount':10}])
+        fetch=Mock(side_effect=[[{'id':'9','createdAt':11,'amount':10}],[]])
         self.assertEqual(self.read(fetch)[0][0]['amount'],10)
         cache._MEMO.clear()
-        fetch=Mock(return_value=[{'id':'9','createdAt':11,'amount':20},{'id':'10','createdAt':12,'amount':30}])
+        fetch=Mock(side_effect=[[{'id':'9','createdAt':11,'amount':20},{'id':'10','createdAt':12,'amount':30}],[]])
         rows,info=self.read(fetch)
         self.assertEqual([r['amount'] for r in rows],[30,20]);self.assertEqual(info['同步方式'],'incremental')
         self.assertIn('modifiedAt >=',fetch.call_args.args[2][0])
     def test_sync_failure_rolls_back_and_does_not_serve_stale(self):
-        self.read(Mock(return_value=[{'id':'9','createdAt':11}]))
+        self.read(Mock(side_effect=[[{'id':'9','createdAt':11}],[]]))
         cache._MEMO.clear()
         with self.assertRaises(RuntimeError):self.read(Mock(side_effect=RuntimeError('network')))
         cache._MEMO.clear()
         rows,_=self.read(Mock(return_value=[]));self.assertEqual(len(rows),1)
     def test_token_isolation_and_daily_reconciliation(self):
-        self.read(Mock(return_value=[{'id':'9','createdAt':11}]))
+        self.read(Mock(side_effect=[[{'id':'9','createdAt':11}],[]]))
         rows,_=self.read(Mock(return_value=[]),token='different-token');self.assertEqual(rows,[])
         cache._MEMO.clear()
         with patch('crm_order_cache.time.time',return_value=time.time()+90000):

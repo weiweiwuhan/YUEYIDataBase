@@ -62,6 +62,12 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
     scanned = 0
     deadline = time.monotonic()+1200
     coverage=Counter()
+    raw_customers=defaultdict(set)
+    customer_max_orders={}
+    customer_max_units={}
+    max_orders=[]
+    max_units=[]
+    unit_missing=0
     for _ in range(20000):
         if time.monotonic() >= deadline:break
         try:
@@ -83,20 +89,23 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
             scanned += 1
             try:coverage[str(datetime.fromisoformat(record['创建时间']).astimezone(TZ).year)] += 1
             except (KeyError,ValueError,TypeError):pass
+            else:
+                raw_cid=scalar(record.get('客户ID'))
+                if raw_cid:raw_customers[str(datetime.fromisoformat(record['创建时间']).astimezone(TZ).year)].add(raw_cid)
             approval = scalar(record.get('审批状态'))
             raw = scalar(record.get('审批状态原值', approval))
             status_samples[(raw,approval,scalar(record.get('订单状态原值',record.get('订单状态'))),scalar(record.get('订单状态')))] += 1
             if raw not in approved_codes and approval not in ('审批通过', '已审批', '已批准', '审核通过', '已通过', 'Approved', 'approved'):
-                if approval in ('审批中','未提交','待审批','撤回','审批拒绝','审批不通过','驳回','已驳回','已取消','取消'):
+                if approval in ('审批中','未提交','待审批','待提交','撤回','审批拒绝','审批不通过','驳回','已驳回','已取消','取消'):
                     excluded['未审批通过'] += 1
                 else:issues['审批状态未知（需确认枚举映射）'] += 1
                 continue
             status = scalar(record.get('订单状态'))
             status_raw = scalar(record.get('订单状态原值', status))
-            if status_raw in cancelled_codes or any(word in status for word in ('取消','作废','撤销')):
+            if status_raw in cancelled_codes or (status not in ('未取消','未作废') and any(word in status for word in ('取消','作废','撤销'))):
                 excluded['已取消或作废'] += 1
                 continue
-            if not (approved_active or status_raw in active_codes or status in ('正常','有效','已生效','执行中','已完成','已签约','生效','履行中','已履行')):
+            if not (approved_active or status_raw in active_codes or status in ('正常','有效','已生效','执行中','已完成','已签约','生效','履行中','已履行','未生效','待生效','未取消','未作废')):
                 issues['无法确认订单未取消'] += 1
                 continue
             try:amount = money(record.get('合同金额'))
@@ -120,6 +129,16 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
                 if quantity < 0 or quantity != quantity.to_integral_value():quantity=None
             except ValueError:pass
             customer_id = scalar(record.get('客户ID'))
+            entry={'订单ID':key,'订单编号':record.get('合同编号'),'客户ID':customer_id,'客户':scalar(record.get('客户')) or customer_id,'年度':year,'金额':str(amount),'币种':currency,'机器台数':str(quantity) if quantity is not None else None}
+            if customer_id and (customer_id not in customer_max_orders or amount>Decimal(customer_max_orders[customer_id]['金额'])):customer_max_orders[customer_id]=entry
+            max_orders.append(entry)
+            max_orders=sorted(max_orders,key=lambda r:(-Decimal(r['金额']),r['订单ID']))[:30]
+            if quantity is not None and quantity>0:
+                unit_entry={**entry,'单台均价':str(amount/quantity)}
+                if customer_id and (customer_id not in customer_max_units or amount/quantity>Decimal(customer_max_units[customer_id]['单台均价'])):customer_max_units[customer_id]=unit_entry
+                max_units.append(unit_entry)
+                max_units=sorted(max_units,key=lambda r:(-Decimal(r['单台均价']),r['订单ID']))[:30]
+            else:unit_missing+=1
             if customer_id:
                 customer_counts[(year, customer_id)] += 1
                 names[customer_id]=scalar(record.get('客户')) or customer_id
@@ -151,10 +170,10 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
                        '累计机器台数':str(sum((v[2] for v in purchases),Decimal(0))) if not any(v[3] for v in purchases) else None})
     cohort.sort(key=lambda r:(-Decimal(r['累计金额']),r['客户ID']))
     if resolver:
-        priority=[r['客户ID'] for r in cohort[:30]]
+        priority=[r['客户ID'] for r in cohort[:30]+max_orders+max_units if r['客户ID']]
         priority.extend(cid for (_,cid),n in sorted(customer_counts.items(),key=lambda item:-item[1])[:60])
         names.update(resolver(list(dict.fromkeys(priority))))
-        for r in cohort:r['客户']=names.get(r['客户ID'],r['客户ID'])
+        for r in cohort+max_orders+max_units+list(customer_max_orders.values())+list(customer_max_units.values()):r['客户']=names.get(r['客户ID'],r['客户ID'])
     output={}
     truncation={}
     for dimension, values in groups.items():
@@ -178,9 +197,10 @@ def analyze(page, get_metadata, start_year, end_year, month=None, customer_name=
         previous=value
     return {'来源对象':'order','期间':month or f'{start_year}至{end_year}',
             '缓存状态':result.get('缓存状态',{}),'统计口径':'北京时间创建期间内、审批通过且未取消的订单/合同金额；非回款或会计收入。未标币种按用户确认的CNY。',
-            '年度扫描覆盖':[{'年度':str(y),'已扫描原始订单数':coverage[str(y)],'无记录结论可确认':complete} for y in range(start_year,end_year+1)],
-            '跨年连续购买客户':{'统计完整':complete and not issues and not missing['客户'],'满足每年购买的客户数':len(cohort),'按累计金额排名':cohort[:30],'按累计订单数排名':sorted(cohort,key=lambda r:(-r['累计订单数'],r['客户ID']))[:30],
+            '年度扫描覆盖':[{'年度':str(y),'已扫描原始订单数':coverage[str(y)],'原始下单客户数':len(raw_customers[str(y)]),'核实有效下单客户数':sum(1 for yy,cid in customer_counts if yy==str(y)),'无记录结论可确认':complete} for y in range(start_year,end_year+1)],
+            '跨年连续购买客户':{'统计完整':complete and not issues and not missing['客户'],'满足每年购买的客户数':len(cohort),'连续购买客户单笔最大订单排名':sorted((customer_max_orders[r['客户ID']] for r in cohort),key=lambda r:-Decimal(r['金额']))[:30],'连续购买客户单台均价排名':sorted((customer_max_units[r['客户ID']] for r in cohort if r['客户ID'] in customer_max_units),key=lambda r:-Decimal(r['单台均价']))[:30],'按累计金额排名':cohort[:30],'按累计订单数排名':sorted(cohort,key=lambda r:(-r['累计订单数'],r['客户ID']))[:30],
                 '按累计机器台数排名':sorted((r for r in cohort if r['累计机器台数'] is not None),key=lambda r:(-Decimal(r['累计机器台数']),r['客户ID']))[:30],'台数排名可确认':complete and not issues and all(r['累计机器台数'] is not None for r in cohort),'排名列表截断':len(cohort)>30,'口径':'先在完整客户年度聚合中求每年均有有效订单的交集，再按累计金额排名；订单数、金额、机器台数分别返回，不混用。'},
+            '最大订单分析':{'单笔金额排名':max_orders,'单台均价排名':max_units,'单笔排名可确认':complete and not issues,'单台排名可确认':complete and not issues and not unit_missing,'缺少有效台数订单数':unit_missing,'范围':'全部核实订单；跨年连续客户的最大订单另见跨年连续购买客户'},
             '完整扫描':complete,'扫描订单数':scanned,'业绩可确认':complete and not issues,
             '已核实有效订单小计':[{ '币种':c,'有效订单数':v[0],'金额':str(v[1])} for c,v in totals.items()],
             '状态取值核对':[{'审批原值':a,'审批名称':b,'订单状态原值':c,'订单状态名称':d,'条数':n} for (a,b,c,d),n in status_samples.most_common(30)],'待核实订单原因':dict(issues),'已排除订单':dict(excluded),'分组统计':output,'分组列表截断':truncation,
