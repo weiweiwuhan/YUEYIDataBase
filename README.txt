@@ -1,6 +1,10 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.6
+AOI DATAS · 岳一科技数据资产中枢 V1.13.7
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.7 本机Secret可见输入
+- --login --replace-client --show-secret可在输入时核对Client Secret。
+- 默认隐藏输入，不显示已保存的Secret；详细说明见CRM_SETUP.md。
 
 1.13.6 OAuth结构诊断
 - --version核实实际脚本版本与路径；失败时显示字段/类型结构，不打印值。

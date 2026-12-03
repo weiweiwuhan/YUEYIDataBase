@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.13.6"
+MCP_SCRIPT_VERSION = "1.13.7"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -256,7 +256,7 @@ def exchange_token(session, client_id, client_secret, code):
     return node['access_token'], lifetime
 
 
-def login(save_client=False, replace_client=False):
+def login(save_client=False, replace_client=False, show_secret=False):
     store = credential_store()
     previous = None if replace_client else saved_client(store)
     if previous:
@@ -264,7 +264,10 @@ def login(save_client=False, replace_client=False):
         print('正在使用Windows凭据管理器中已保存的应用凭据；更换应用请用 --login --replace-client。')
     else:
         client_id = input("Client ID: ").strip()
-        client_secret = getpass.getpass("Client Secret（输入时不显示）: ").strip()
+        if show_secret:
+            client_secret = input("Client Secret（本机终端输入可见）: ").strip()
+        else:
+            client_secret = getpass.getpass("Client Secret（输入时不显示）: ").strip()
     if not client_id or not client_secret:
         raise RuntimeError("Client ID 和 Client Secret 都需要填写。")
     code = authorize(client_id)
@@ -587,9 +590,10 @@ def main():
     remember.add_argument('--save-client', action='store_true', help='授权成功后将应用ID和Secret保存到Windows凭据管理器')
     remember.add_argument('--replace-client', action='store_true', help='重新输入应用ID和Secret，授权成功后替换保存项')
     parser.add_argument("--aftersales-type-ids", help="管理员确认的售后业务类型 ID，以逗号分隔")
+    parser.add_argument('--show-secret', action='store_true', help='仅本机终端可见地输入Client Secret；核对新输入请同时使用--replace-client')
     args = parser.parse_args()
-    if (args.save_client or args.replace_client) and not args.login:
-        parser.error('--save-client/--replace-client 需要与 --login 一起使用')
+    if (args.save_client or args.replace_client or args.show_secret) and not args.login:
+        parser.error('--save-client/--replace-client/--show-secret 需要与 --login 一起使用')
     if args.aftersales_type_ids:
         keys = [numeric_id(item.strip()) for item in args.aftersales_type_ids.split(",")]
         if not all(key and key != "0" for key in keys):
@@ -598,7 +602,7 @@ def main():
     try:
         if args.login:
             print(installation_info())
-            login(save_client=args.save_client, replace_client=args.replace_client)
+            login(save_client=args.save_client, replace_client=args.replace_client, show_secret=args.show_secret)
         elif args.clear_client:
             store = credential_store()
             if store.get_password(CREDENTIAL_SERVICE, CLIENT_CREDENTIAL_ENTRY) is not None:

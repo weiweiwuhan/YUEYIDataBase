@@ -65,6 +65,18 @@ python crm_service_mcp.py --login
 
 如果当前命令停在 `Client ID:` 输入提示，可先按Ctrl+C退出，更新代码后再执行带 `--save-client` 的新命令。现有版本不支持该参数时需要先更新到1.13.3。
 
+## 本机可见输入Secret以核对（1.13.7）
+
+如需在输入时看清Client Secret，更新后使用：
+
+```text
+python crm_service_mcp.py --login --replace-client --show-secret
+```
+
+`--replace-client` 强制重新输入应用ID和Secret；`--show-secret` 让本机终端输入回显，方便检查是否复制完整、是否多带了引号。授权成功后替换Windows凭据管理器中的保存项，失败时保留旧项。
+
+这是本机交互输入选项，默认仍使用隐藏输入，不会将保存的Secret自动显示出来。程序不会额外打印输入值或把Secret写入错误提示/诊断日志；终端显示内容本身应只在本机核对。该选项需要和 `--login` 配合使用，不用于网页或MCP查询。
+
 ## 新版仍只显示result时，先取结构诊断（1.13.6）
 
 如果已确认 `supports_result_wrapper: True`，但仍缺少Token，不能继续认定result内一定包含Token。它也可能是未知错误对象、数组、非JSON字符串或其他协议结构，需要实际字段名和类型才能确定原因。

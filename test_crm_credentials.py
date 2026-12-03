@@ -79,3 +79,26 @@ class RememberClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'invalid_client'):self.login(replace=True)
         self.assertEqual(self.entries[self.server.CLIENT_CREDENTIAL_ENTRY],old)
         self.assertEqual(self.entries[self.server.CREDENTIAL_ENTRY],'old-valid-token-record')
+
+    def test_show_secret_uses_visible_input_without_printing_secret(self):
+        output=io.StringIO()
+        with patch.object(self.server,'credential_store',return_value=self.store),patch.object(self.server,'authorize',return_value='test-code'),patch.object(self.server.requests.Session,'post',return_value=self.response) as post,patch('builtins.input',side_effect=['test-visible-client','test-visible-secret']) as visible,patch.object(self.server.getpass,'getpass') as hidden,contextlib.redirect_stdout(output):
+            self.server.login(replace_client=True,show_secret=True)
+        self.assertEqual(visible.call_count,2);hidden.assert_not_called()
+        self.assertEqual(post.call_args.kwargs['data']['client_secret'],'test-visible-secret')
+        self.assertNotIn('test-visible-secret',output.getvalue())
+
+    def test_show_secret_does_not_reveal_saved_credentials(self):
+        self.entries[self.server.CLIENT_CREDENTIAL_ENTRY]=json.dumps({'client_id':'test-saved-client','client_secret':'test-saved-secret'})
+        output=io.StringIO()
+        with patch.object(self.server,'credential_store',return_value=self.store),patch.object(self.server,'authorize',return_value='test-code'),patch.object(self.server.requests.Session,'post',return_value=self.response),patch('builtins.input') as visible,patch.object(self.server.getpass,'getpass') as hidden,contextlib.redirect_stdout(output):
+            self.server.login(show_secret=True)
+        visible.assert_not_called();hidden.assert_not_called()
+        self.assertNotIn('test-saved-secret',output.getvalue())
+
+    def test_show_secret_requires_login_and_is_passed_to_login(self):
+        with patch('sys.argv',['crm_service_mcp.py','--show-secret']),contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
+            self.server.main()
+        with patch('sys.argv',['crm_service_mcp.py','--login','--replace-client','--show-secret']),patch.object(self.server,'login') as login,contextlib.redirect_stdout(io.StringIO()):
+            self.server.main()
+        login.assert_called_once_with(save_client=False,replace_client=True,show_secret=True)
