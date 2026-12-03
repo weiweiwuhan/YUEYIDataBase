@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 import threading
+import tempfile
 from zoneinfo import ZoneInfo
 
 TOOLS = {'customer': 'list_customer_cases', 'month': 'list_monthly_cases',
@@ -26,6 +27,51 @@ def configuration():
     return script, python, ids
 
 
+class CRMQueryError(ValueError):
+    """Only curated messages from this module may reach the browser."""
+
+
+def error_leaves(error):
+    children = getattr(error, 'exceptions', None)
+    if children:
+        for child in children:
+            yield from error_leaves(child)
+    else:
+        yield error
+
+
+def explain_failure(error=None, detail=''):
+    leaves = list(error_leaves(error)) if error else []
+    for leaf in leaves:
+        if isinstance(leaf, CRMQueryError):
+            return str(leaf)
+    # Inspect messages for classification, never echo CRM text, credentials,
+    # arbitrary exception bodies or child-process logs into an HTTP response.
+    text = detail + '\n' + '\n'.join(str(e) for e in leaves)
+    if '尚未授权' in text:
+        return 'CRM尚未授权：请以运行网页的同一Windows用户、同一MCP Python执行 python crm_service_mcp.py --login。'
+    if re.search(r'Token.*(过期|无效)|授权记录无效|HTTP 401', text, re.I):
+        return 'CRM授权已过期或无效：请重新执行 python crm_service_mcp.py --login，然后重试。'
+    if 'Windows' in text and ('凭据' in text or 'Windows 下启动' in text):
+        return '当前CRM MCP依赖Windows凭据管理器，请在已完成授权的Windows电脑和用户下运行网页服务。'
+    if re.search(r'No module named|ModuleNotFoundError|ImportError', text):
+        packages = re.findall(r"No module named ['\"]([a-zA-Z0-9_.]+)", text)
+        package = next((x for x in packages if x in ('mcp','requests','keyring','win32ctypes','pywintypes','win32cred')), '')
+        return 'MCP Python缺少依赖'+('：'+package if package else '')+'；请用实际MCP Python安装 requirements-crm.txt，运行 python diagnose_crm.py 核对环境。'
+    if any(isinstance(e, FileNotFoundError) for e in leaves):
+        return '无法启动MCP Python或脚本：请检查 AOI_CRM_MCP_PYTHON 与 AOI_CRM_MCP_SCRIPT，运行 python diagnose_crm.py 查看实际路径。'
+    if any(isinstance(e, (TimeoutError, asyncio.TimeoutError)) for e in leaves):
+        return 'MCP查询超时（75秒）：请缩小范围重试，并用 python diagnose_crm.py 检查本机环境。'
+    if 'CRM 网络请求失败' in text:
+        return 'CRM网络请求失败：请检查运行网页电脑的公司网络、VPN及销售易API连接。'
+    match = re.search(r'CRM 查询失败，HTTP ([0-9]{3})，业务码 ([0-9]{1,12}|未知)', text)
+    if match:
+        return 'CRM查询被接口拒绝：HTTP '+match[1]+'，业务码 '+match[2]+'。请核对CRM账号权限和查询字段。'
+    if re.search(r'EndOfStream|Connection closed|BrokenResourceError|ConnectionResetError', text) or any(type(e).__name__ in ('EndOfStream','BrokenResourceError') for e in leaves):
+        return 'MCP进程在初始化或查询时退出：请运行 python diagnose_crm.py，检查MCP Python依赖、脚本版本及启动环境。'
+    return 'MCP调用失败：请运行 python diagnose_crm.py 获取不含Token的本机诊断结果。'
+
+
 async def mcp_call(name, arguments):
     # Never let a model or browser choose executables, SQL or arbitrary tools.
     if name not in TOOLS.values():
@@ -40,19 +86,29 @@ async def mcp_call(name, arguments):
     # Inherit Windows identity/keyring, but do not forward the AI API credential.
     env = {k: v for k, v in os.environ.items() if not k.startswith('AOI_RAG_')}
     env.update(PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
-    async with stdio_client(StdioServerParameters(command=python, args=args, env=env)) as streams:
-        async with ClientSession(*streams) as session:
-            await session.initialize()
-            result = await session.call_tool(name, arguments)
-            if result.isError:
-                raise ValueError('CRM 工具调用失败，请在本机检查 Token 是否过期、授权账号及业务类型配置')
-            data = getattr(result, 'structuredContent', None)
-            if data is None:
-                content = ''.join(part.text for part in result.content if getattr(part, 'type', '') == 'text')
-                data = json.loads(content)
-            if not isinstance(data, dict) or len(json.dumps(data)) > 2_000_000:
-                raise ValueError('CRM 返回的数据格式或大小异常')
-            return data
+    with tempfile.TemporaryFile(mode='w+b') as stderr:
+        try:
+            async with stdio_client(StdioServerParameters(command=python, args=args, env=env), errlog=stderr) as streams:
+                async with ClientSession(*streams) as session:
+                    await session.initialize()
+                    result = await session.call_tool(name, arguments)
+                    if result.isError:
+                        detail = '\n'.join(part.text for part in result.content if getattr(part, 'type', '') == 'text')
+                        raise CRMQueryError(explain_failure(detail=detail))
+                    data = getattr(result, 'structuredContent', None)
+                    if data is None:
+                        content = ''.join(part.text for part in result.content if getattr(part, 'type', '') == 'text')
+                        data = json.loads(content)
+                    if not isinstance(data, dict) or len(json.dumps(data)) > 2_000_000:
+                        raise ValueError('CRM 返回的数据格式或大小异常')
+                    return data
+        except Exception as exc:
+            stderr.flush()
+            stderr.seek(0, 2)
+            length = stderr.tell()
+            stderr.seek(max(0, length - 16000))
+            detail = stderr.read().decode('utf-8', errors='replace')
+            raise CRMQueryError(explain_failure(exc, detail)) from None
 
 
 def call(name, arguments):
@@ -63,8 +119,8 @@ def call(name, arguments):
         return asyncio.run(run())
     except ValueError:
         raise
-    except Exception:
-        raise ValueError('无法完成本机 MCP 查询：请检查 MCP 依赖、Windows 授权和网络；超时后可缩小查询范围重试') from None
+    except Exception as exc:
+        raise CRMQueryError(explain_failure(exc)) from None
 
 
 class CRMService:

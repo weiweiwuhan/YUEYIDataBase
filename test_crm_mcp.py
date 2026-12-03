@@ -41,3 +41,20 @@ if __name__=="__main__":mcp.run(transport="stdio")
                         self.assertTrue(all(t.annotations.readOnlyHint for t in result.tools))
                         self.assertTrue(all(t.annotations.destructiveHint is False for t in result.tools))
         asyncio.run(check())
+
+    def test_tool_authorization_error_survives_stdio_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script=Path(tmp)/'fixture_error.py'
+            script.write_text('from mcp.server.fastmcp import FastMCP\nmcp=FastMCP("error-test")\n@mcp.tool()\ndef list_monthly_cases(month:str)->dict:\n    raise RuntimeError("本机 CRM Token 已过期或无效 secret=DO-NOT-LEAK")\nmcp.run(transport="stdio")\n',encoding='utf-8')
+            with patch.dict(os.environ,{'AOI_CRM_MCP_SCRIPT':str(script),'AOI_CRM_MCP_PYTHON':sys.executable,'AOI_CRM_AFTERSALES_TYPE_IDS':''}):
+                with self.assertRaisesRegex(ValueError,'授权已过期') as caught:
+                    call('list_monthly_cases',{'month':'2026-11'})
+                self.assertNotIn('DO-NOT-LEAK',str(caught.exception))
+
+    def test_missing_dependency_child_exit_reports_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script=Path(tmp)/'fixture_missing.py'
+            script.write_text("raise ModuleNotFoundError(\"No module named 'keyring'\")\n",encoding='utf-8')
+            with patch.dict(os.environ,{'AOI_CRM_MCP_SCRIPT':str(script),'AOI_CRM_MCP_PYTHON':sys.executable,'AOI_CRM_AFTERSALES_TYPE_IDS':''}):
+                with self.assertRaisesRegex(ValueError,'缺少依赖.*keyring'):
+                    call('list_monthly_cases',{'month':'2026-11'})

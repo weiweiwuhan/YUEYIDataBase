@@ -46,3 +46,10 @@ class BundledServerTests(unittest.TestCase):
         with patch.object(self.server,'credential_store') as store,patch.object(self.server,'query',return_value=[{'id':'1','accountName':'客户甲'}]):
             self.assertEqual(self.server.resolve_customer('客户甲')[0],'1')
             store.assert_not_called()
+
+    def test_401_is_reported_before_parsing_response_body(self):
+        from types import SimpleNamespace
+        response=SimpleNamespace(status_code=401)
+        with patch.object(self.server,'load_token',return_value='test-only'),patch.object(self.server.requests,'get',return_value=response):
+            with self.assertRaisesRegex(RuntimeError,'HTTP 401'):
+                self.server.crm_get('/test')

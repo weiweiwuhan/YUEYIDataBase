@@ -1,6 +1,10 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.1
+AOI DATAS · 岳一科技数据资产中枢 V1.13.2
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.2 CRM故障诊断
+- 修复通用提示掩盖具体MCP错误；新增python diagnose_crm.py本机检查。
+- 销售易授权与网页登录独立，Client ID/Secret不用配置进网页环境变量。
 
 1.13.1 MCP脚本内置
 - 根目录内置crm_service_mcp.py，默认自动定位，使用网页的Python运行。

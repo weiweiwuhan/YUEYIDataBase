@@ -41,6 +41,23 @@ python app.py --no-browser
 
 当前最多2个CRM请求并行，单次MCP调用75秒超时。查询过程中按钮显示等待；连接、授权或AI失败会给出提示。MCP只开放上表3个工具，未向模型提供任意SQL、写入或删除能力。
 
+## 登录与故障诊断（1.13.2）
+
+网页管理员登录只控制入口访问。销售易OAuth授权是另一件事，目前在运行网页的Windows电脑上执行 `python crm_service_mcp.py --login` 完成，网页没有内嵌CRM授权界面。命令要求的Client ID/Client Secret是销售易开放平台应用凭据，不是CRM账号密码；这些不需要配入网页环境变量，Token由Windows凭据管理器保存。授权和网页须使用同一Windows用户、同一MCP Python。
+
+如果查询失败，更新到1.13.2后页面会区分尚未授权、Token过期、缺少依赖、解释器路径错误、网络异常和超时。修复了异步ExceptionGroup隐藏工具错误的问题；子进程错误只用于分类，页面不回显原始日志或凭据。
+
+在运行网页的同一终端执行：
+
+```text
+python diagnose_crm.py
+python diagnose_crm.py --check-api
+```
+
+第一条显示实际网页/MCP Python、脚本路径、依赖和本机授权状态，不访问CRM业务API，不输出Token。第二条额外只检查工单字段元数据接口，验证网络和CRM访问权限，不查询客户工单。若设置了 `AOI_CRM_MCP_PYTHON`，诊断会自动使用它。
+
+若提示尚未授权或过期，先暂停网页以释放8765端口，再运行 `python crm_service_mcp.py --login`；若MCP使用独立Python，授权也须改用该Python。浏览器完成销售易授权后，程序提示成功并退出，再启动网页。若提示缺依赖，用诊断显示的实际MCP Python执行 `-m pip install -r requirements-crm.txt`，不要只给另一套Python安装。
+
 ## 销售指标扩展
 
 上传的MCP目前没有订单、商机和客户分层工具，因此网页对销售、复购率、赢单率请求明确返回“数据能力待补充”，不根据售后工单猜测。

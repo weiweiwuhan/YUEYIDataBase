@@ -179,9 +179,9 @@ def crm_get(path, params=None):
         )
     except requests.RequestException as exc:
         raise RuntimeError(f"CRM 网络请求失败：{type(exc).__name__}。") from None
-    payload = read_json(response, "CRM 查询")
     if response.status_code == 401:
         raise RuntimeError("CRM 返回 HTTP 401，请在本机重新运行 --login。")
+    payload = read_json(response, "CRM 查询")
     if not response.ok or str(payload.get("code")) != "200":
         code = str(payload.get("code", ""))
         safe_code = code if re.fullmatch(r"[0-9]{1,12}", code) else "未知"
