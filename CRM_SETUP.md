@@ -1,25 +1,25 @@
 # CRM资料检索：本机配置与后续扩展
 
-1.13.0新增左侧“CRM资料检索”。仅管理员可见，状态/查询接口也逐次检查管理员身份。调用你已有的销售易 MCP，通过现有 DeepSeek 配置理解问题和总结，不向公开资料库、公开AI问答或JSON业务备份写入CRM记录。对话仅显示在当前页面，离开后清空。
+1.13.1起已内置 `crm_service_mcp.py`，默认随网页代码更新，支持后续统一维护与扩展。1.13.0新增左侧“CRM资料检索”。仅管理员可见，状态/查询接口也逐次检查管理员身份。调用你已有的销售易 MCP，通过现有 DeepSeek 配置理解问题和总结，不向公开资料库、公开AI问答或JSON业务备份写入CRM记录。对话仅显示在当前页面，离开后清空。
 
 ## 在Windows上连接
 
 网页服务必须能启动 MCP，并以保存 CRM 授权的同一个 Windows 用户运行。浏览器可以在其他内网电脑，但凭据管理器读取发生在网页服务器。当前云环境不能读取你本机的 Windows 凭据；仅放置脚本不足以建立连接。
 
-1. 保留你自己的 `crm_service_mcp.py`，例如 `F:\CRM-MCP\crm_service_mcp.py`。它属于你的本机CRM工程，不必上传到GitHub。网页只执行管理员在服务器环境变量里配置的脚本，不接受浏览器指定程序、命令或Token。
+1. 更新完整工程，根目录已包含 `crm_service_mcp.py`（CRM工具与授权）和 `crm_service.py`（网页调用、权限与AI总结）。网页默认自动定位工程内的脚本，和启动时所在文件夹无关；无需配置 `AOI_CRM_MCP_SCRIPT`。代码纳入GitHub维护，Token仍只保存在Windows凭据管理器，不随代码提交。
 2. 在**网页Python环境**安装客户端：`python -m pip install -r requirements-crm.txt`。在**MCP所用Python环境**也安装同一依赖文件（包含mcp、requests和Windows keyring）。两个Python相同时只需安装一次。
-3. 先暂停占用8765的网页服务。用MCP的Python运行 `python F:\CRM-MCP\crm_service_mcp.py --login`，按你原脚本流程授权。你的OAuth回调为 `http://127.0.0.1:8765/oauth/callback`，和网页默认端口冲突；授权程序退出后再启动网页。Token到期时重复授权，网页不会自动弹出登录或绕过认证。
-4. 在启动网页的同一PowerShell窗口设置：
+3. 先暂停占用8765的网页服务。用MCP的Python运行 `python crm_service_mcp.py --login`，按你原脚本流程授权。你的OAuth回调为 `http://127.0.0.1:8765/oauth/callback`，和网页默认端口冲突；授权程序退出后再启动网页。Token到期时重复授权，网页不会自动弹出登录或绕过认证。
+4. 在工程目录启动网页；默认使用启动网页的同一Python运行MCP：
 
 ```powershell
-$env:AOI_CRM_MCP_SCRIPT = "F:\CRM-MCP\crm_service_mcp.py"
-$env:AOI_CRM_MCP_PYTHON = "C:\ProgramData\anaconda3\python.exe"
+# 可选：如果MCP单独使用另一套Python环境，再设置这一项
+# $env:AOI_CRM_MCP_PYTHON = "C:\ProgramData\anaconda3\python.exe"
 # 可选：如果CRM元数据无法准确识别售后类型，填写管理员确认的ID
 # $env:AOI_CRM_AFTERSALES_TYPE_IDS = "123,456"
 python app.py --no-browser
 ```
 
-同时沿用现有 `AOI_DATA` 和 `AOI_RAG_API_KEY`、`AOI_RAG_BASE_URL`、`AOI_RAG_MODEL` 配置。API Key 不在网页填写，也不传给 MCP 子进程。若脚本或模型环境实际路径不同，修改上面的路径；重启网页后生效。当前配置检查只确认路径与客户端依赖，实际Windows授权、MCP依赖及CRM访问在查询时验证。
+同时沿用现有 `AOI_DATA` 和 `AOI_RAG_API_KEY`、`AOI_RAG_BASE_URL`、`AOI_RAG_MODEL` 配置。API Key 不在网页填写，也不传给 MCP 子进程。仍支持用 `AOI_CRM_MCP_SCRIPT` 指定外部脚本，该变量优先于工程默认路径。如果之前已经设置了旧路径，请删除该环境变量（包括Windows用户变量中的旧值），或改为工程内新路径，重新打开终端后启动服务。只有MCP单独使用另一套Python时才需要 `AOI_CRM_MCP_PYTHON`；授权时也应使用该Python。当前配置检查只确认路径与客户端依赖，实际Windows授权、MCP依赖及CRM访问在查询时验证。
 
 5. 管理员登录，左侧进入CRM资料检索，先选择“月度工单清单”、月份和业务类型，输入问题查询。AI未配置或总结失败时仍展示已取到的原始依据，标明“仅检索”。AI总结会发送本次问题及最多24000字符的工具结果上下文给现有模型服务。
 
@@ -57,7 +57,7 @@ python app.py --no-browser
 ## 验证与维护
 
 ```text
-python -m unittest -v test_crm test_crm_http
+python -m unittest -v test_crm test_crm_server test_crm_http
 python -m unittest -v test_crm_mcp
 python build_frontend.py
 ```

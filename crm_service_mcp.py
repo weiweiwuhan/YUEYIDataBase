@@ -1,0 +1,460 @@
+"""Read service cases from Xiaoshouyi P05 over local MCP stdio."""
+import argparse
+import getpass
+import json
+import math
+import os
+import re
+import secrets
+import time
+import webbrowser
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import requests
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+
+CALLBACK_HOST = "127.0.0.1"
+CALLBACK_PORT = 8765
+CALLBACK_PATH = "/oauth/callback"
+REDIRECT_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
+AUTHORIZE_URL = "https://login.xiaoshouyi.com/auc/oauth2/auth"
+TOKEN_URL = "https://login.xiaoshouyi.com/auc/oauth2/token"
+API_BASE = "https://api-p05.xiaoshouyi.com"
+TZ = timezone(timedelta(hours=8))
+AFTERSALES_TYPE_IDS = ()
+CREDENTIAL_SERVICE = "Xiaoshouyi-P05-readonly-MCP"
+CREDENTIAL_ENTRY = "access-token"
+REQUEST_TIMEOUT = 20
+CASE_FIELDS = ("id", "caseNo", "name", "caseAccountId", "caseStatus", "entityType", "createdAt")
+SUMMARY_FIELDS = CASE_FIELDS + ("customItem22__c", "caseDescription")
+
+mcp = FastMCP("xiaoshouyi-crm")
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+
+
+def credential_store():
+    if os.name != "nt":
+        raise RuntimeError("此版本使用 Windows 凭据管理器，请在 Windows 下启动。")
+    from keyring.backends.Windows import WinVaultKeyring
+
+    return WinVaultKeyring()
+
+
+def authorize(client_id):
+    state = secrets.token_urlsafe(32)
+    result = {}
+
+    class OAuthCallback(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            params = parse_qs(url.query)
+            if url.path != CALLBACK_PATH:
+                self.send_error(404)
+                return
+            if params.get("state") != [state]:
+                self.send_error(400, "Invalid OAuth state")
+                return
+            codes = params.get("code", [])
+            if len(codes) != 1:
+                result["error"] = True
+                self.send_error(400, "No authorization code returned")
+                return
+            result["code"] = codes[0]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b"Authorization received. Return to your Python console.")
+
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": REDIRECT_URI,
+        "scope": "all",
+        "oauthType": "standard",
+        "state": state,
+    }
+    url = f"{AUTHORIZE_URL}?{urlencode(params)}"
+    try:
+        server = HTTPServer((CALLBACK_HOST, CALLBACK_PORT), OAuthCallback)
+    except OSError:
+        raise SystemExit(f"无法监听本地端口 {CALLBACK_PORT}，请检查端口是否被占用。")
+
+    with server:
+        server.timeout = 1
+        print("正在打开销售易授权页面……")
+        if not webbrowser.open(url):
+            print("请在本机浏览器打开授权地址：")
+            print(url)
+        deadline = time.monotonic() + 180
+        while not result and time.monotonic() < deadline:
+            server.handle_request()
+
+    if not result.get("code"):
+        raise SystemExit("未收到有效授权码，请核对浏览器提示和回调地址。")
+    print("已收到授权码，正在换取 Token……")
+    return result["code"]
+
+
+
+def login():
+    client_id = input("Client ID: ").strip()
+    client_secret = getpass.getpass("Client Secret（输入时不显示）: ").strip()
+    if not client_id or not client_secret:
+        raise RuntimeError("Client ID 和 Client Secret 都需要填写。")
+    store = credential_store()
+    code = authorize(client_id)
+    response = requests.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": REDIRECT_URI,
+            "code": code,
+        },
+        timeout=REQUEST_TIMEOUT,
+        allow_redirects=False,
+    )
+    payload = read_json(response, "换 Token")
+    token = payload.get("access_token")
+    if not response.ok or not isinstance(token, str) or not token:
+        raise RuntimeError(f"换 Token 失败，HTTP {response.status_code}。")
+    try:
+        lifetime = float(payload["expires_in"])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("Token 响应缺少有效的过期时间。") from None
+    if not math.isfinite(lifetime) or lifetime <= 0:
+        raise RuntimeError("Token 过期时间无效。")
+
+    store.set_password(CREDENTIAL_SERVICE, CREDENTIAL_ENTRY, json.dumps({
+        "token": token,
+        "expires_at": time.time() + lifetime,
+    }))
+    print("CRM 授权成功，可以开始调用 MCP 工具。")
+
+
+def load_token():
+    entry = credential_store().get_password(CREDENTIAL_SERVICE, CREDENTIAL_ENTRY)
+    if not entry:
+        raise RuntimeError("CRM 尚未授权。请在本机运行 crm_service_mcp.py --login。")
+    try:
+        token_info = json.loads(entry)
+        token = token_info["token"]
+        expiry = float(token_info["expires_at"])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("本机 CRM 授权记录无效，请重新运行 --login。") from None
+    if not isinstance(token, str) or not token or not math.isfinite(expiry) or time.time() >= expiry:
+        raise RuntimeError("本机 CRM Token 已过期或无效，请重新运行 --login。")
+    return token
+
+
+def read_json(response, operation):
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError(f"{operation}返回非 JSON 响应，HTTP {response.status_code}。") from None
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"{operation}返回的数据结构异常。")
+    return payload
+
+
+def crm_get(path, params=None):
+    token = load_token()
+    try:
+        response = requests.get(
+            API_BASE + path,
+            params=params,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=REQUEST_TIMEOUT,
+            allow_redirects=False,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"CRM 网络请求失败：{type(exc).__name__}。") from None
+    payload = read_json(response, "CRM 查询")
+    if response.status_code == 401:
+        raise RuntimeError("CRM 返回 HTTP 401，请在本机重新运行 --login。")
+    if not response.ok or str(payload.get("code")) != "200":
+        code = str(payload.get("code", ""))
+        safe_code = code if re.fullmatch(r"[0-9]{1,12}", code) else "未知"
+        raise RuntimeError(f"CRM 查询失败，HTTP {response.status_code}，业务码 {safe_code}。")
+    return payload
+
+
+def numeric_id(value):
+    if isinstance(value, dict):
+        value = value.get("id")
+    if type(value) in (int, str) and re.fullmatch(r"[0-9]{1,40}", str(value)):
+        return str(value).lstrip("0") or "0"
+    return None
+
+
+def query(object_name, fields, conditions=(), limit=100):
+    where = f" where {' and '.join(conditions)}" if conditions else ""
+    statement = f"select {','.join(fields)} from {object_name}{where} order by id desc limit 0,{limit}"
+    result = crm_get("/rest/data/v2/query", {"q": statement}).get("result")
+    rows = result.get("records") if isinstance(result, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RuntimeError("CRM 查询响应中没有有效的 records 列表。")
+    return rows
+
+
+def case_metadata():
+    payload = crm_get("/rest/data/v2.0/xobjects/serviceCase/description")
+    schema = payload.get("data")
+    if not isinstance(schema, dict) or not isinstance(schema.get("fields"), list):
+        raise RuntimeError("没有读到服务工单的字段定义。")
+
+    type_names = {}
+    options = {}
+    for item in schema.get("entityTypes") or payload.get("entityTypes") or []:
+        if isinstance(item, dict):
+            key = numeric_id(item.get("id"))
+            if key and item.get("name"):
+                type_names[key] = str(item["name"])
+    for field in schema["fields"]:
+        if not isinstance(field, dict):
+            continue
+        field_key = field.get("propertyname") or field.get("apiKey") or field.get("apikey")
+        if field_key not in {"caseStatus", "entityType"}:
+            continue
+        options[field_key] = {
+            key: str(item["label"])
+            for item in field.get("selectitem") or []
+            if isinstance(item, dict) and (key := numeric_id(item.get("value"))) is not None
+            and item.get("label")
+        }
+    type_names.update(options.get("entityType", {}))
+    return type_names, options.get("caseStatus", {})
+
+
+def month_filters(month):
+    if not re.fullmatch(r"20[0-9]{2}-(0[1-9]|1[0-2])", month):
+        raise ValueError("月份请用 YYYY-MM，例如 2026-11。")
+    year, number = map(int, month.split("-"))
+    start = datetime(year, number, 1, tzinfo=TZ)
+    stop = datetime(year + (number == 12), number % 12 + 1, 1, tzinfo=TZ)
+    return [f"createdAt >= {int(start.timestamp() * 1000)}",
+            f"createdAt < {int(stop.timestamp() * 1000)}"]
+
+
+def month_scope(month, case_type, type_names):
+    conditions = month_filters(month)
+    case_type = case_type.strip()
+    if case_type == "全部服务工单":
+        return conditions, ["全部服务工单"]
+    if case_type == "售后" and AFTERSALES_TYPE_IDS:
+        selected = {key: type_names.get(key, f"业务类型 ID {key}") for key in AFTERSALES_TYPE_IDS}
+    elif case_type == "售后":
+        selected = {key: label for key, label in type_names.items() if "售后" in label}
+    else:
+        selected = {key: label for key, label in type_names.items() if case_type == label}
+    if not selected:
+        return None, sorted(set(type_names.values()))
+    conditions.append(f"entityType in ({','.join(selected)})")
+    return conditions, sorted(set(selected.values()))
+
+
+def resolve_customer(customer_name):
+    name = customer_name.strip()
+    if not 1 <= len(name) <= 100 or not all(c.isalnum() or c in " .-·()（）&" for c in name):
+        raise ValueError("请输入客户名称或名称开头，使用文字、数字和常见名称分隔符。")
+    fields = ("id", "accountName")
+    rows = query("account", fields, [f"accountName = '{name}'"], limit=10)
+    if len(rows) == 1:
+        account_id = numeric_id(rows[0].get("id"))
+        if not account_id:
+            raise RuntimeError("客户记录没有返回有效的内部 ID。")
+        return account_id, str(rows[0].get("accountName") or name), []
+    if not rows:
+        rows = query("account", fields, [f"accountName like '{name}%'"], limit=10)
+    choices = [
+        {"客户名称": row.get("accountName"), "客户ID": numeric_id(row.get("id"))}
+        for row in rows
+    ]
+    return None, name, choices
+
+
+def enum_label(value, mapping):
+    key = numeric_id(value)
+    if isinstance(value, dict):
+        return mapping.get(key) or str(value.get("name") or value.get("label") or key or "未填写")
+    if value is None or value == "":
+        return "未填写"
+    return mapping.get(key, str(value))
+
+
+def case_date(value):
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
+        try:
+            return datetime.fromtimestamp(float(value) / 1000, tz=TZ).isoformat(timespec="seconds")
+        except (ValueError, OSError, OverflowError):
+            return str(value)
+    return str(value)
+
+
+def row_summary(row, type_names, statuses):
+    return {
+        "工单编号": row.get("caseNo"),
+        "主题": row.get("name"),
+        "客户ID": numeric_id(row.get("caseAccountId")),
+        "业务类型": enum_label(row.get("entityType"), type_names),
+        "状态": enum_label(row.get("caseStatus"), statuses),
+        "创建时间": case_date(row.get("createdAt")),
+    }
+
+
+def page_conditions(conditions, before_id):
+    if before_id is None:
+        return conditions
+    key = numeric_id(before_id)
+    if key is None or key == "0":
+        raise ValueError("分页参数须使用上次响应里的下一页游标。")
+    return [*conditions, f"id < {key}"]
+
+
+def case_page(conditions, before_id, page_size, type_names, statuses):
+    if type(page_size) is not int or not 1 <= page_size <= 50:
+        raise ValueError("每页条数必须为 1 到 50。")
+    rows = query("serviceCase", CASE_FIELDS, page_conditions(conditions, before_id), page_size + 1)
+    page = rows[:page_size]
+    cursor = next_cursor(page, before_id) if len(rows) > page_size else None
+    return {
+        "本页条数": len(page),
+        "还有下一页": cursor is not None,
+        "下一页游标": cursor,
+        "工单": [row_summary(row, type_names, statuses) for row in page],
+    }
+
+
+def next_cursor(rows, previous):
+    cursor = numeric_id(rows[-1].get("id"))
+    if cursor is None or cursor == "0" or (previous is not None and int(cursor) >= int(previous)):
+        raise RuntimeError("CRM 返回的分页 ID 异常，已停止翻页。")
+    return cursor
+
+
+@mcp.tool(annotations=READ_ONLY)
+def list_customer_cases(
+    customer_name: str, month: str | None = None, page_size: int = 20, before_id: str | None = None
+) -> dict[str, Any]:
+    """按客户名称查询服务工单。可按创建月份筛选；不填月份时查全部历史。继续翻页须传上一页游标。"""
+    account_id, name, choices = resolve_customer(customer_name)
+    if not account_id:
+        return {"需要确认客户": True, "候选客户": choices,
+                "说明": "请使用 CRM 客户全称；若候选重名，请在 CRM 核对客户主档。"}
+    types, statuses = case_metadata()
+    conditions = [f"caseAccountId = {account_id}"]
+    if month is not None:
+        conditions.extend(month_filters(month))
+    result = case_page(conditions, before_id, page_size, types, statuses)
+    return {"客户名称": name, "月份": month, **result}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def list_monthly_cases(
+    month: str, case_type: str = "售后", page_size: int = 20, before_id: str | None = None
+) -> dict[str, Any]:
+    """按创建月份查询售后工单。case_type 可指定 CRM 的业务类型全称，或明确传入“全部服务工单”。"""
+    types, statuses = case_metadata()
+    conditions, labels = month_scope(month, case_type, types)
+    if conditions is None:
+        return {"需要确认业务类型": True, "可选业务类型": labels,
+                "说明": "未找到符合口径的业务类型。请确认 CRM 里的业务类型全称；若接口未返回选项，可在本机用 --aftersales-type-ids 配置管理员确认的类型 ID。"}
+    result = case_page(conditions, before_id, page_size, types, statuses)
+    return {"月份": month, "业务类型口径": labels, **result}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, Any]:
+    """分页汇总一个月的工单，返回总量、状态、业务类型、高频主题及最多 8 条样本。仅在完整扫描时视为月度全量统计。"""
+    types, statuses = case_metadata()
+    conditions, labels = month_scope(month, case_type, types)
+    if conditions is None:
+        return {"需要确认业务类型": True, "可选业务类型": labels,
+                "说明": "未找到符合口径的业务类型。请确认 CRM 里的业务类型全称；若接口未返回选项，可在本机用 --aftersales-type-ids 配置管理员确认的类型 ID。"}
+
+    counts_by_type, counts_by_status, counts_by_title = Counter(), Counter(), Counter()
+    samples = []
+    count, cursor, complete = 0, None, False
+    deadline = time.monotonic() + 30
+    for _ in range(100):
+        if count and time.monotonic() >= deadline:
+            break
+        rows = query("serviceCase", SUMMARY_FIELDS, page_conditions(conditions, cursor))
+        for row in rows:
+            counts_by_type[enum_label(row.get("entityType"), types)] += 1
+            counts_by_status[enum_label(row.get("caseStatus"), statuses)] += 1
+            title = str(row.get("name") or "").strip()
+            if title:
+                counts_by_title[title] += 1
+            if len(samples) < 8:
+                sample = row_summary(row, types, statuses)
+                description = row.get("caseDescription") or row.get("customItem22__c")
+                if isinstance(description, str) and description.strip():
+                    sample["描述片段"] = description.strip()[:180]
+                samples.append(sample)
+        count += len(rows)
+        if len(rows) < 100:
+            complete = True
+            break
+        cursor = next_cursor(rows, cursor)
+
+    return {
+        "月份": month,
+        "日期口径": "北京时间，按工单创建时间",
+        "业务类型口径": labels,
+        "完整扫描": complete,
+        "已统计条数": count,
+        "月度总量": count if complete else None,
+        "按业务类型": dict(counts_by_type.most_common()),
+        "按状态": dict(counts_by_status.most_common()),
+        "高频原始工单主题": dict(counts_by_title.most_common(10)),
+        "样本说明": "按内部 ID 降序取前 8 条，用于举例",
+        "工单样本": samples,
+        "扫描说明": "统计范围为授权账号可见的记录。" if complete else
+                    "已达到耗时或页数限制，分组是已扫描部分的统计。",
+    }
+
+
+def main():
+    global AFTERSALES_TYPE_IDS
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--login", action="store_true", help="浏览器授权并保存短期 Token")
+    mode.add_argument("--clear-token", action="store_true", help="删除本机保存的 Token")
+    parser.add_argument("--aftersales-type-ids", help="管理员确认的售后业务类型 ID，以逗号分隔")
+    args = parser.parse_args()
+    if args.aftersales_type_ids:
+        keys = [numeric_id(item.strip()) for item in args.aftersales_type_ids.split(",")]
+        if not all(key and key != "0" for key in keys):
+            parser.error("--aftersales-type-ids 只接受用逗号分隔的正整数。")
+        AFTERSALES_TYPE_IDS = tuple(dict.fromkeys(keys))
+    try:
+        if args.login:
+            login()
+        elif args.clear_token:
+            store = credential_store()
+            if store.get_password(CREDENTIAL_SERVICE, CREDENTIAL_ENTRY) is not None:
+                store.delete_password(CREDENTIAL_SERVICE, CREDENTIAL_ENTRY)
+            print("本机已无保存的 CRM Token。")
+        else:
+            mcp.run(transport="stdio")
+    except requests.RequestException as exc:
+        raise SystemExit(f"CRM 网络请求失败：{type(exc).__name__}。") from None
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from None
+
+
+if __name__ == "__main__":
+    main()

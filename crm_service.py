@@ -16,13 +16,13 @@ LIMIT = threading.BoundedSemaphore(2)
 
 
 def configuration():
-    script = os.environ.get('AOI_CRM_MCP_SCRIPT', '').strip()
+    script = os.environ.get('AOI_CRM_MCP_SCRIPT', '').strip() or str(Path(__file__).resolve().with_name('crm_service_mcp.py'))
     python = os.environ.get('AOI_CRM_MCP_PYTHON', sys.executable).strip()
     ids = os.environ.get('AOI_CRM_AFTERSALES_TYPE_IDS', '').strip()
     if ids and not re.fullmatch(r'[1-9][0-9]*(,[1-9][0-9]*)*', ids):
         raise ValueError('AOI_CRM_AFTERSALES_TYPE_IDS 须为逗号分隔的正整数')
     if not script or not Path(script).is_absolute() or not Path(script).is_file():
-        raise ValueError('请在网页服务器配置 AOI_CRM_MCP_SCRIPT，指向本机 crm_service_mcp.py 的完整路径')
+        raise ValueError('工程内缺少 crm_service_mcp.py；请更新完整代码，或用 AOI_CRM_MCP_SCRIPT 指定有效脚本路径')
     return script, python, ids
 
 

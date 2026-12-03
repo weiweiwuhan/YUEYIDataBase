@@ -26,3 +26,18 @@ if __name__=="__main__":mcp.run(transport="stdio")
                 self.assertEqual(result['工单'][0]['工单编号'],'FAKE-STDIO')
                 self.assertEqual(result['月份'],'2026-11')
                 with self.assertRaises(ValueError):call('delete_case',{})
+
+    def test_bundled_server_registers_only_expected_read_tools(self):
+        import asyncio
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        async def check():
+            async with asyncio.timeout(20):
+                async with stdio_client(StdioServerParameters(command=sys.executable,args=[str(Path(__file__).resolve().with_name('crm_service_mcp.py'))])) as streams:
+                    async with ClientSession(*streams) as session:
+                        await session.initialize()
+                        result=await session.list_tools()
+                        self.assertEqual({t.name for t in result.tools},{'list_customer_cases','list_monthly_cases','summarize_monthly_cases'})
+                        self.assertTrue(all(t.annotations.readOnlyHint for t in result.tools))
+                        self.assertTrue(all(t.annotations.destructiveHint is False for t in result.tools))
+        asyncio.run(check())

@@ -80,6 +80,17 @@ class CRMTests(unittest.TestCase):
         import asyncio
         with self.assertRaises(ValueError):asyncio.run(mcp_call('delete_case',{}))
 
+    def test_project_script_default_is_independent_of_working_directory(self):
+        with patch.dict(os.environ, {'AOI_CRM_MCP_SCRIPT':'', 'AOI_CRM_AFTERSALES_TYPE_IDS':''}):
+            previous = os.getcwd()
+            try:
+                os.chdir(self.temp.name)
+                script, python, ids = configuration()
+            finally:
+                os.chdir(previous)
+        self.assertEqual(Path(script), Path(__file__).resolve().with_name('crm_service_mcp.py'))
+        self.assertTrue(Path(script).is_file())
+
     def test_configuration_requires_local_file_and_valid_ids(self):
         with patch.dict(os.environ,{'AOI_CRM_MCP_SCRIPT':'missing.py','AOI_CRM_AFTERSALES_TYPE_IDS':''}):
             with self.assertRaises(ValueError):configuration()

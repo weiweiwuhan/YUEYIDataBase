@@ -1,6 +1,11 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.13.0
+AOI DATAS · 岳一科技数据资产中枢 V1.13.1
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.1 MCP脚本内置
+- 根目录内置crm_service_mcp.py，默认自动定位，使用网页的Python运行。
+- 无需设置脚本路径；已有旧环境变量仍优先，失效时需删除或修正。
+- CRM脚本与网页统一维护，Token仍在Windows凭据管理器。
 
 1.13.0 管理员CRM资料检索
 - 本机MCP只读查询客户工单、月度售后清单和汇总；沿用DeepSeek总结并保留原始依据。
