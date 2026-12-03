@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.19.0"
+MCP_SCRIPT_VERSION = "1.20.0"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -762,7 +762,7 @@ def contract_page(month: str | None = None, customer_name: str = '', keyword: st
     cache_info={}
     if os.environ.get('AOI_CRM_CACHE_DIR'):
         from crm_order_cache import read
-        try:rows,cache_info=read(os.environ['AOI_CRM_CACHE_DIR'],load_token(),projection,fields.get('修改时间'),query,conditions,page_size+1,progress=progress)
+        try:rows,cache_info=read(os.environ['AOI_CRM_CACHE_DIR'],load_token(),projection,fields.get('修改时间'),query,conditions,page_size+1,progress=progress,metadata=payload)
         except ValueError as exc:return {'日期校验失败':True,'完整扫描':False,'说明':str(exc)}
     else:rows=query('order',projection,conditions,page_size+1)
     page=rows[:page_size]

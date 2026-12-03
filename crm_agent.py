@@ -60,6 +60,10 @@ def route(service,payload):
     wants_analytics=contract_scope and bool(re.search('业绩|复购|回购|销售额|销售数据|成交金额|金额|多少钱|多少|统计|汇总|总结|变化|每年|年度|业务员|机型',question))
     if contract_scope and (payload.get('mode','auto') in ('customer','month','summary','recent','types') or payload.get('mode','auto')=='auto' and payload.get('customer')):
         payload={**payload,'mode':'analytics' if wants_analytics and payload.get('mode','auto')=='auto' else 'contract'}
+    from crm_periods import annual_monthly
+    if wants_analytics and annual_monthly(question,payload) and not re.search(r'公司|客户[^哪有复购回购，。？?]{1,20}的',question):
+        normalized=service.plan({**payload,'mode':'analytics','month':''})
+        return {'intent':'execute','understanding':'全年一次扫描，程序按月份分组，完整返回各月统计','steps':[dict(zip(('question','mode','month','customer','case_type'),normalized))]}
     mode=payload.get('mode','auto')
     if mode!='auto' or payload.get('customer'):
         try:

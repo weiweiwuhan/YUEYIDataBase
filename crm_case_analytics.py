@@ -89,7 +89,7 @@ def analyze(api,month=None,status='',employee='',time_basis='created',case_type=
         page_filters=api.page_conditions(conditions,cursor)
         if os.environ.get('AOI_CRM_CACHE_DIR'):
             from crm_order_cache import read
-            try:rows,cache_info=read(os.environ['AOI_CRM_CACHE_DIR'],api.load_token(),projection,fields.get('修改时间'),api.query,page_filters,100,progress=progress,object_name='serviceCase')
+            try:rows,cache_info=read(os.environ['AOI_CRM_CACHE_DIR'],api.load_token(),projection,fields.get('修改时间'),api.query,page_filters,100,progress=progress,object_name='serviceCase',metadata=payload)
             except ValueError as exc:return {'日期校验失败':True,'完整扫描':False,'说明':str(exc)}
         else:rows=api.query('serviceCase',projection,page_filters,100)
         if not rows:complete=True;break

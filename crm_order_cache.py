@@ -43,7 +43,7 @@ def matches(row, conditions):
     return True
 
 
-def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,object_name='order'):
+def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,object_name='order',metadata=None):
     if object_name not in ('order','serviceCase'):raise ValueError('未开放的缓存对象')
     fingerprint=hashlib.sha256(token.encode()).hexdigest()
     signature=hashlib.sha256(json.dumps(['exhaust-until-empty-v2',object_name,fields,modified]).encode()).hexdigest()
@@ -82,6 +82,11 @@ def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,ob
                     cursor=str(next_id)
                 else:raise RuntimeError('CRM缓存同步达到分页上限，未提交不完整缓存')
                 state={'signature':signature,'sync':now,'full':now if full else state['full'],'mode':'full' if full else 'incremental','run':run}
+                db.execute('INSERT OR REPLACE INTO state VALUES (1,?)',(json.dumps(state),))
+            if metadata is not None:
+                from crm_replay import metadata_snapshot
+                state['metadata']=metadata_snapshot(metadata,fields)
+                state['object']=object_name
                 db.execute('INSERT OR REPLACE INTO state VALUES (1,?)',(json.dumps(state),))
             rows=[json.loads(body) for body, in db.execute('SELECT body FROM rows')]
         try:path.chmod(0o600)
