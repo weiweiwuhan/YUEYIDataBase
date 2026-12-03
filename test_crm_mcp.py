@@ -37,7 +37,7 @@ if __name__=="__main__":mcp.run(transport="stdio")
                     async with ClientSession(*streams) as session:
                         await session.initialize()
                         result=await session.list_tools()
-                        self.assertEqual({t.name for t in result.tools},{'list_customer_cases','list_monthly_cases','summarize_monthly_cases','list_case_types','list_recent_cases','list_contracts'})
+                        self.assertEqual({t.name for t in result.tools},{'list_customer_cases','list_monthly_cases','summarize_monthly_cases','list_case_types','list_recent_cases','list_contracts','analyze_orders'})
                         self.assertTrue(all(t.annotations.readOnlyHint for t in result.tools))
                         self.assertTrue(all(t.annotations.destructiveHint is False for t in result.tools))
         asyncio.run(check())

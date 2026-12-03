@@ -36,3 +36,10 @@ class ContractToolTests(unittest.TestCase):
         with patch.object(self.m,'crm_get',return_value=self.meta),patch.object(self.m,'query') as query:
             with self.assertRaises(ValueError):self.m.list_contracts(keyword="x' or 1=1")
             query.assert_not_called()
+
+    def test_approval_enum_is_decoded_from_selectitem(self):
+        self.meta['data']['fields'].append({'name':'approval','label':'审批状态','selectitem':[{'value':0,'label':'审批通过'}]})
+        with patch.object(self.m,'crm_get',return_value=self.meta),patch.object(self.m,'query',return_value=[{'id':'9','approval':0}]):
+            result=self.m.list_contracts()
+        self.assertEqual(result['合同'][0]['审批状态'],'审批通过')
+        self.assertEqual(result['合同'][0]['审批状态原值'],0)

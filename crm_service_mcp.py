@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.15.0"
+MCP_SCRIPT_VERSION = "1.16.0"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -711,11 +711,10 @@ def summarize_monthly_cases(month: str, case_type: str = "售后") -> dict[str, 
 
 
 
-@mcp.tool(annotations=READ_ONLY)
-def list_contracts(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None) -> dict[str, Any]:
+def contract_page(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None, metadata=None, period=None) -> dict[str, Any]:
     """检索交易管理的order合同对象，按创建月份、客户和文本关键词筛选，游标分页。"""
     if type(page_size) is not int or not 1<=page_size<=50:raise ValueError('每页条数必须为1到50')
-    payload=crm_get('/rest/data/v2.0/xobjects/order/description')
+    payload=metadata if metadata is not None else crm_get('/rest/data/v2.0/xobjects/order/description')
     containers=[payload,payload.get('data'),payload.get('result')]
     schema=next((node for node in containers if isinstance(node,dict) and isinstance(node.get('fields'),list)),None)
     if schema is None:raise RuntimeError('未读到合同order的字段定义，请检查账号的合同对象权限')
@@ -724,6 +723,8 @@ def list_contracts(month: str | None = None, customer_name: str = '', keyword: s
              '客户':('客户名称','客户'),'创建时间':('创建时间','创建日期'),'合同金额':('合同金额','订单金额','总金额'),
              '合同类型':('合同类型','订单类型','业务类型'),'审批状态':('审批状态','审批结果'),
              '创建人':('创建人','创建者'),'负责人':('负责人','所有者'),'签约主体':('签约主体','签约方'),
+             '币种':('币种','货币'),'订单状态':('订单状态','合同状态'),'业务员':('业务员','销售员','销售人员'),
+             '机型':('机型','设备型号','机器型号'),'机器数量':('机器数量','设备数量','机器台数'),
              '售前项目':('售前项目',),'修改时间':('最新修改日期','修改时间','最后修改时间')}
     by_label={}
     available=set()
@@ -741,6 +742,9 @@ def list_contracts(month: str | None = None, customer_name: str = '', keyword: s
     if not any(k in fields for k in ('合同编号','合同名称')):
         return {'需要确认合同字段':True,'字段说明':'未唯一识别合同编号/名称字段，未执行合同查询','可用字段标签':list(by_label)[:60]}
     conditions=[]
+    if period:
+        if fields.get('创建时间')!='createdAt':return {'需要确认合同字段':True,'字段说明':'缺少标准创建时间，未执行年度查询'}
+        conditions.extend([f'createdAt >= {period[0]}',f'createdAt < {period[1]}'])
     if month:
         if fields.get('创建时间')!='createdAt':
             return {'需要确认合同字段':True,'字段说明':'未识别标准创建时间createdAt，不能可靠执行月份筛选，未查询数据'}
@@ -766,6 +770,10 @@ def list_contracts(month: str | None = None, customer_name: str = '', keyword: s
     dates=month_filters(month) if month else None
     from datetime import datetime as _dt
     for row in page:
+        if period:
+            try:valid=period[0]<=float(row.get('createdAt'))<period[1]
+            except (ValueError,TypeError):valid=False
+            if not valid:return {'日期校验失败':True,'完整扫描':False,'说明':'返回记录超出指定期间，已停止统计'}
         if dates:
             start=_dt.strptime(month,'%Y-%m').replace(tzinfo=TZ)
             end=start.replace(year=start.year+1,month=1) if start.month==12 else start.replace(month=start.month+1)
@@ -780,11 +788,30 @@ def list_contracts(month: str | None = None, customer_name: str = '', keyword: s
                 customer_id=numeric_id(value)
                 record['客户ID']=customer_id
                 value=names.get(customer_id) or (value.get('name') if isinstance(value,dict) else value)
+            if display in ('审批状态','订单状态','币种'):
+                definition=next((f for f in schema['fields'] if isinstance(f,dict) and key in [f.get(k) for k in ('propertyname','apiKey','apiName','name')]),{})
+                options={}
+                for option_key,option_value in definition.items():
+                    if option_key.replace('_','').casefold() in ('selectitem','selectitems','options','picklistvalues','enumvalues','values'):options.update(option_names(option_value))
+                record[display+'原值']=value
+                value=options.get(str(value),value)
             record[display]=value
         records.append(record)
     return {'来源对象':'order','月份':month,'日期口径':'合同创建时间，北京时间' if month else '未限定月份，按内部ID降序分页',
             '本页条数':len(records),'还有下一页':cursor is not None,'下一页游标':cursor,'合同':records,
             '范围说明':'本页合同记录；有下一页时并非全量。金额仅按接口原值展示，不作为销售收入或跨币种合计。'}
+
+@mcp.tool(annotations=READ_ONLY)
+def list_contracts(month: str | None = None, customer_name: str = '', keyword: str = '', page_size: int = 20, before_id: str | None = None) -> dict[str, Any]:
+    """按创建月份、客户、关键词分页检索order订单/合同主表。"""
+    return contract_page(month,customer_name,keyword,page_size,before_id)
+
+@mcp.tool(annotations=READ_ONLY)
+def analyze_orders(start_year: int, end_year: int, month: str | None = None, customer_name: str = '', keyword: str = '') -> dict[str, Any]:
+    """跨页扫描order主表，按审批通过且未取消口径，统计人民币业绩及客户/年度/机型/业务员。"""
+    from crm_order_analytics import analyze
+    return analyze(contract_page,crm_get,start_year,end_year,month,customer_name,keyword)
+
 
 def main():
     global AFTERSALES_TYPE_IDS
