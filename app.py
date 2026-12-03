@@ -28,6 +28,15 @@ def get_assistant_engine():
             from assistant_service import AssistantService
             ASSISTANT_ENGINE=AssistantService(DATA,connect,execute)
         return ASSISTANT_ENGINE
+CRM_ENGINE=None
+CRM_ENGINE_LOCK=threading.Lock()
+def get_crm_engine():
+    global CRM_ENGINE
+    with CRM_ENGINE_LOCK:
+        if CRM_ENGINE is None:
+            from crm_service import CRMService
+            CRM_ENGINE=CRMService(DATA)
+        return CRM_ENGINE
 OFFLINE_ENGINE=None
 OFFLINE_ENGINE_LOCK=threading.Lock()
 def get_offline_engine():
@@ -352,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
         else:encoded=False
         self.send_response(status)
         if encoded:self.send_header('Content-Encoding','gzip')
-        private=self.path.startswith('/api/private-knowledge/')
+        private=self.path.startswith(('/api/private-knowledge/','/api/crm/'))
         if private:self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Vary','Accept-Encoding, Cookie' if private else 'Accept-Encoding');self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(b)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store, private' if private else 'no-store');self.end_headers();self.wfile.write(b)
     def stream_chat(self,engine,user,payload):
@@ -376,6 +385,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p=urlparse(self.path);c=None
         try:
+            if p.path.startswith('/api/crm/'):
+                c=connect();user=self.require(c,True);c.close();c=None
+                if p.path=='/api/crm/status':self.reply(get_crm_engine().status(user));return
+                raise ValueError('未知CRM接口')
             if p.path.startswith('/api/private-knowledge/'):
                 c=connect();self.require(c,True);c.close();c=None
                 store=get_private_knowledge();q=parse_qs(p.query)
@@ -527,6 +540,12 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if n>1024*1024*1024:raise ValueError('单次上传上限 1 GB')
             p=urlparse(self.path);c=connect()
+            if p.path.startswith('/api/crm/'):
+                user=self.require(c,True);c.close();c=None
+                if n>16000:raise ValueError('CRM查询请求过大')
+                payload=json.loads(self.rfile.read(n) or b'{}')
+                if p.path=='/api/crm/query':self.reply(get_crm_engine().query(user,payload));return
+                raise ValueError('未知CRM接口')
             if p.path.startswith('/api/private-knowledge/'):
                 user=self.require(c,True);c.close();c=None
                 store=get_private_knowledge();q=parse_qs(p.query)

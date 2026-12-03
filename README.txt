@@ -1,6 +1,11 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.12.0
+AOI DATAS · 岳一科技数据资产中枢 V1.13.0
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.13.0 管理员CRM资料检索
+- 本机MCP只读查询客户工单、月度售后清单和汇总；沿用DeepSeek总结并保留原始依据。
+- 仅管理员可访问，不进入公开知识库；销售指标待订单/商机工具补齐。
+- Windows本机配置、授权端口冲突、依赖与扩展方法详见CRM_SETUP.md。
 
 1.12.0 最新本地模型离线预测
 - 左侧“大模型离线测试”自动递归搜索 MyDinoFiuntune/checkpoints/anomaly 的 .pt。

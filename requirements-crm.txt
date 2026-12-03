@@ -1,0 +1,5 @@
+# Install in the web Python environment (MCP client).
+mcp>=1.12,<2
+# Also install these in AOI_CRM_MCP_PYTHON for the supplied Windows MCP server.
+requests>=2.32,<3
+keyring>=25,<26; sys_platform == 'win32'
