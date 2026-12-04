@@ -1,7 +1,7 @@
 'use strict';
 let S, page='home', table='projects', editing=null, selectedNode=null;
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pages={home:['◈','资料库总览'],records:['▤','数据录入'],search:['⌕','资料检索'],graph:['◇','知识关联'],guide:['✦','AI智能问答助手'],presales:['▥','售前方案记录'],modeltests:['▧','软件测试记录'],offline:['◉','大模型离线测试'],technical:['▣','操作规范与技术经验'],privateknowledge:['▣','私人知识备份']};
+const pages={home:['◈','资料库总览'],records:['▤','数据录入'],search:['⌕','资料检索'],graph:['◇','知识关联'],guide:['✦','AI智能问答助手'],crm:['⌕','CRM资料检索'],presales:['▥','售前方案记录'],modeltests:['▧','软件测试记录'],offline:['◉','大模型离线测试'],technical:['▣','操作规范与技术经验'],privateknowledge:['▣','私人知识备份']};
 const color=g=>g==='主表'?'blue':g==='关系'?'purple':g==='扩展'?'gray':'';
 function toast(s){$('#toast').textContent=s;$('#toast').style.display='block';setTimeout(()=>$('#toast').style.display='none',5000)}
 const editRevisions=new Map();
@@ -182,8 +182,6 @@ const accountsWithBatch=accounts;accounts=async function(){await accountsWithBat
 const accountsWithAudit=accounts;accounts=async function(){await accountsWithAudit();if(S.auth?.role!=='admin')return;const button=document.createElement('button');button.textContent='查看最近操作记录';$('#content').prepend(button);button.onclick=async()=>{try{const rows=await request('/api/audit?limit=50');extraDialog(`<div class="dialogtop"><h2>最近 50 条操作记录</h2><button data-close>✕</button></div><div class="tablewrap"><table><thead><tr><th>操作者</th><th>操作接口</th><th>时间（UTC）</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.actor)}</td><td>${esc(r.action)}</td><td>${esc(r.created_at)}</td></tr>`).join('')}</tbody></table></div>`)}catch(e){toast(e.message)}}};
 
 const recordsWithAfterSalesImport=records;records=function(){recordsWithAfterSalesImport();if(table==='after_sales'&&S.auth?.role==='admin'){const button=document.createElement('button');button.className='primary';button.textContent='导入售后 CSV / Excel';button.onclick=()=>afterSalesImportDialog();$('#add').after(button)}};
-
-
 // OFFLINE_BUNDLE_START
 'use strict';
 

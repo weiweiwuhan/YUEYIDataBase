@@ -28,7 +28,7 @@
 
 详细教程和接口定义随包提供，也可在线阅读：
 
-- [配置、Windows操作、断点恢复与采集原理](../../../../BOSSARD_COLLECTOR_GUIDE.md)
-- [命令行、Python函数与JSON字段定义](../../../../BOSSARD_COLLECTOR_API.md)
+- [配置、Windows操作、断点恢复与采集原理](../../../docs/collector/GUIDE.md)
+- [命令行、Python函数与JSON字段定义](../../../docs/collector/API.md)
 
 `checksums.json` 提供文件大小和SHA-256。工具包仅包含公开采集数据、缓存、代码与说明，不包含业务数据库、账号或环境密钥。所有审核选择默认“待审核”；不要覆盖已经人工审核的副本。Python流程和解压包离线导出在Linux验证，Windows启动文件需在实际Windows电脑上运行确认。

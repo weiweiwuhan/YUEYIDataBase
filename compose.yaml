@@ -5,8 +5,8 @@ services:
     environment:
       MYSQL_DATABASE: aoi_catalog
       MYSQL_USER: aoi
-      MYSQL_PASSWORD: ${DB_PASSWORD:?Run setup_mysql.py first}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run setup_mysql.py first}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Run python manage.py setup-mysql first}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run python manage.py setup-mysql first}
     volumes:
       - mysql_data:/var/lib/mysql
     ports:

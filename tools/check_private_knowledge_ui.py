@@ -1,6 +1,6 @@
 """Optional real-browser smoke check; all records/files live in a temporary DB.
 
-Requires Playwright and Chromium, plus requirements-dev.txt for the PPT fixture.
+Requires Playwright and Chromium, plus requirements/dev.txt for the PPT fixture.
 Run: python tools/check_private_knowledge_ui.py --screenshots /tmp/private-ui
 """
 
@@ -16,8 +16,8 @@ sys.path.insert(0, str(ROOT))
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, expect
 from pptx import Presentation
-from test_assistant_http import PASSWORD
-from test_private_knowledge_http import PrivateKnowledgeHTTPTests
+from tests.http.test_assistant_http import PASSWORD
+from tests.knowledge.test_private_knowledge_http import PrivateKnowledgeHTTPTests
 
 
 def main():

@@ -1,0 +1,1 @@
+"""aoi.catalog package."""

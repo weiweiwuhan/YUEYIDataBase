@@ -10,3 +10,7 @@ private_crm/
 
 # Locally generated CRM replay bundles
 crm_replay*.json
+
+# Collector runtime output belongs outside version control.
+tools/bossard_toolkit/cache/
+tools/bossard_toolkit/output/

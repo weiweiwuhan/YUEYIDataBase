@@ -1,6 +1,12 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.22.4
+AOI DATAS · 岳一科技数据资产中枢 V1.23.0
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.23.0 目录整理与开发手册
+- CRM资料检索紧邻AI智能问答助手，仅管理员可见。
+- 业务源码在aoi/，测试在tests/，前端源码在static/src/，文档在docs/。
+- 维护命令统一为python manage.py 命令；app.py、crm_service_mcp.py和启动脚本继续保留。
+- 阅读docs/DEVELOPMENT.md和docs/MODULE_MAP.md；完整拉取后重启服务并刷新页面。
 
 1.22.4 客户批量查询回退
 - 2040016批量失败自动切换小批量OR及逐条等值查询，最多4并发；权限/限流错误停止。
@@ -190,7 +196,7 @@ AI问答使用更大的对话工作区，状态和管理工具默认折叠。
    同名对象需要补充规格、版本或完整对象编号，不自动合并。
 4. 已验证关系检查测试是否覆盖适用对象；问答过滤明确冲突的产品和测试条件。
    逐条关联可登记依据文档、页码、表格或视频时间点。未知条件仍保留为未知。
-5. schema.py 统一字段长度、范围和单位，导出 MySQL DDL 与 JSON Schema。
+5. aoi/storage/schema.py 统一字段长度、范围和单位，导出 MySQL DDL 与 JSON Schema。
    GitHub Actions 自动执行回归、Office 首页和生成结果一致性检查。
 
 本地启动
@@ -199,7 +205,7 @@ AI问答使用更大的对话工作区，状态和管理工具默认折叠。
 - Windows 可使用 start.bat；公司内网共享使用 start-lan.bat。
 - 直接启动：python app.py --no-browser
 - 默认地址：http://127.0.0.1:8765；默认 SQLite，也保留 MySQL 支持。
-- 首次运行用 python manage_users.py 创建管理员，没有默认账号或公共密码。
+- 首次运行用 python manage.py users 创建管理员，没有默认账号或公共密码。
 - AOI_DATA 指定实际业务数据目录，初始化、启动及维护命令须保持一致。
 
 封面依赖
@@ -208,8 +214,8 @@ AI问答使用更大的对话工作区，状态和管理工具默认折叠。
 - PDF：PyMuPDF，已加入 requirements.txt 和启动依赖检查。
 - 视频首帧：ffmpeg。
 - Dockerfile 已配置 LibreOffice、PyMuPDF、ffmpeg 与中文字体依赖。
-- 手动补生成历史文档封面：python backfill_previews.py
-- 只读检查历史知识：python verify_knowledge.py
+- 手动补生成历史文档封面：python manage.py backfill-previews
+- 只读检查历史知识：python manage.py verify-knowledge
 
 AI 智能问答
 - 设置 AOI_RAG_API_KEY，默认使用 DeepSeek；具体配置见 RAG_ASSISTANT.md。
@@ -226,13 +232,13 @@ AI 智能问答
 5. 检查左下角版本为 1.12.0，并验证离线模型列表、单张预测和原有功能。
 
 开发验证
-python -m pip install -r requirements-dev.txt
-python -m unittest discover -p 'test_*.py' -q
-node test_assistant_ui.js
-node test_image_search.js
-node test_offline_ui.js
-node test_catalog_ui.js
-python export_contract.py --check
+python -m pip install -r requirements/dev.txt
+python manage.py test
+node tests/frontend/test_assistant_ui.js
+node tests/frontend/test_image_search.js
+node tests/frontend/test_offline_ui.js
+node tests/frontend/test_catalog_ui.js
+python manage.py export-contract --check
 
 目录解析和导入测试使用离线样例及隔离数据库，不代表已经完成实站全量采集。
 真实 MySQL 升级、DeepSeek 服务连接和 Docker 部署需在目标环境另行验证。

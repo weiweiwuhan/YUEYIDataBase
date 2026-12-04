@@ -1,4 +1,11 @@
-data
-.env
+.git
+.venv
 __pycache__
-*.zip
+**/__pycache__
+*.pyc
+.env
+data
+private_crm
+reports
+review_exports
+crm_replay*.json
