@@ -98,6 +98,7 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
         customer_id,_,choices=api.resolve_customer(customer_name)
         if not customer_id:return {'需要确认客户':True,'候选客户':choices}
     matched=[];matched_total=0;groups=Counter();names={};raw=0;unbound=0;missing_text=0;cursor=None;seen=set();complete=False;cache_info={};deadline=time.monotonic()+1200
+    month_scans=Counter();month_matches=Counter()
     for page_number in range(20000):
         if time.monotonic()>deadline:break
         projection=tuple(dict.fromkeys(('id',*fields.values())));where=api.page_conditions(conditions,cursor)
@@ -114,7 +115,9 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
             try:created=date_ms(field_value(row,fields['创建时间']))
             except ValueError:return {'日期校验失败':True,'完整扫描':False,'说明':'活动记录创建时间无法解析'}
             if bounds and not bounds[0]<=created<bounds[1]:return {'日期校验失败':True,'完整扫描':False,'说明':'活动记录API返回了查询期间之外的数据'}
-            if months and date_iso(created)[:7] not in months:continue
+            row_month=date_iso(created)[:7]
+            if months and row_month not in months:continue
+            month_scans[row_month]+=1
             links=[]
             for display in ('客户','售前项目','来自'):
                 if display not in fields:continue
@@ -131,6 +134,7 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
             for link in links:
                 key=(link['关联类型'],link['关联ID']);groups[key]+=1;names[key]=link['关联名称']
             matched_total+=1
+            month_matches[row_month]+=1
             entry={'活动ID':identity,'创建时间':date_iso(created),'内容':content[:4000],'内容已截断':len(content)>4000,'发布人':field_value(row,fields.get('发布人')) if fields.get('发布人') else None,'关联对象':links}
             import heapq
             heapq.heappush(matched,(entry['创建时间'],int(identity),entry))
@@ -140,6 +144,18 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
     # Keep the response bounded even when all 5,000 records contain long text.
     # Counts/groups cover the scan; a bounded timeline never claims to be exhaustive.
     ordered=[entry for _,_,entry in sorted(matched,reverse=True)]
+    customer_ids=[identity for category,identity in groups if category=='客户']
+    known={identity:names[('客户',identity)] for identity in customer_ids if names[('客户',identity)]!=identity}
+    if progress and customer_ids:progress(raw,'正在按客户ID批量核对客户名称')
+    resolved={**known,**api.customer_names(customer_ids,known=known)} if customer_ids else {}
+    for identity in customer_ids:
+        if resolved.get(identity):names[('客户',identity)]=resolved[identity]
+    for entry in ordered:
+        for link in entry['关联对象']:
+            if link['关联类型']=='客户':
+                link['关联名称']=names[('客户',link['关联ID'])]
+                link['名称已解析']=link['关联名称']!=link['关联ID']
+    unresolved_names=sum(names[('客户',identity)]==identity for identity in customer_ids)
     matched=[];response_size=0
     for entry in ordered:
         response_size+=len(json.dumps(entry))
@@ -147,8 +163,10 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
         matched.append(entry)
     matched.reverse()
     return {'来源对象':'activityrecord','月份列表':months,'时间范围':'所选月份' if months else period or '未限定日期','完整扫描':complete,'扫描活动数':raw,'匹配活动数':matched_total,
+            '按月活动统计':[{'月份':m,'扫描活动数':month_scans[m],'匹配活动数':month_matches[m]} for m in sorted(set(months) or month_scans)],
             '未解析客户或项目关联数':unbound,'无正文活动数':missing_text,'已识别字段':fields,'缓存状态':cache_info,
+            '客户名称完整':unresolved_names==0,'未解析客户名称数':unresolved_names,'客户名称来源':'引用字段名称及销售易account.accountName；缺失名称批量查询，已查询名称使用私有短期缓存',
             '客户筛选':customer_name or customer_id,'项目筛选':project_name or project_id,
-            '按关联对象汇总':[{'关联类型':kind,'关联ID':identity,'关联名称':names[(kind,identity)],'活动数':n} for (kind,identity),n in groups.most_common(100)],'关联汇总截断':len(groups)>100,
+            '按关联对象汇总':[{'关联类型':kind,'关联ID':identity,'关联名称':names[(kind,identity)],'名称已解析':names[(kind,identity)]!=identity,'活动数':n} for (kind,identity),n in groups.most_common(100)],'关联汇总截断':len(groups)>100,
             '活动记录':matched[:5000],'活动列表截断':matched_total>len(matched),
             '范围说明':'仅活动记录activityrecord的授权可见记录；关联必须有类型和ID，名称文本不能建立项目绑定。客户活动不自动归到该客户的某个项目，销售线索或未解析来源不冒充客户/售前项目。每条活动可明确关联多个对象，分组数之和可能大于活动数。正文为原始事实，不能据此自动确认订单金额、成交或承诺。'}

@@ -39,7 +39,6 @@ def requested_months(question,payload=None,now=None):
     if '上个月' in question or '上月' in question:
         return [f'{now.year if now.month>1 else now.year-1:04d}-{now.month-1 if now.month>1 else 12:02d}']
     if '本月' in question or '这个月' in question:return [f'{now.year:04d}-{now.month:02d}']
-    explicit=re.findall(r'(20\d{2})[-年/](1[0-2]|0?[1-9])(?!\d)月?',question)
     span=re.search(r'(?<!\d)(1[0-2]|0?[1-9])月?\s*(?:到|至|[-~～])\s*(1[0-2]|0?[1-9])月',question)
     if span:
         start,end=map(int,span.groups())
@@ -48,9 +47,15 @@ def requested_months(question,payload=None,now=None):
     group=re.search(r'(?<!\d)((?:1[0-2]|0?[1-9])(?:[\s、,，/和及]+(?:1[0-2]|0?[1-9]))+)\s*(?:三|两|二|几个|[0-9]+)?个?月',question)
     if group:
         return list(dict.fromkeys(f'{year:04d}-{int(m):02d}' for m in re.findall(r'1[0-2]|0?[1-9]',group[1])))
-    if explicit:return list(dict.fromkeys(f'{int(y):04d}-{int(m):02d}' for y,m in explicit))
-    literal=list(dict.fromkeys(f'{year:04d}-{int(m):02d}' for m in re.findall(r'(?<!\d)(1[0-2]|0?[1-9])月',question)))
-    if literal:return literal
+    # Read all month mentions in order, inheriting the nearest explicit year.
+    # Returning after the first YYYY年MM月 used to drop the trailing 11月.
+    months=[];active_year=year
+    tokens=r'(?P<year>20\d{2})[-年/](?P<month>1[0-2]|0?[1-9])(?!\d)月?|(?P<year_only>20\d{2})年|(?<!\d)(?P<bare_month>1[0-2]|0?[1-9])月'
+    for match in re.finditer(tokens,question):
+        if match['year_only']:active_year=int(match['year_only']);continue
+        if match['year']:active_year=int(match['year'])
+        months.append(f"{active_year:04d}-{int(match['month'] or match['bare_month']):02d}")
+    if months:return list(dict.fromkeys(months))
     if years:
         selected=range(min(map(int,years)),now.year+1) if re.search('以来|年来|年起|年至今',question) else sorted(map(int,years))
         return [f'{y:04d}-{m:02d}' for y in selected for m in range(1,13)]

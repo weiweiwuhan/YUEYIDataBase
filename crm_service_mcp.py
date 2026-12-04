@@ -20,7 +20,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.22.0"
+MCP_SCRIPT_VERSION = "1.22.1"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -523,21 +523,34 @@ def case_date(value):
 
 def customer_names(ids, known=None):
     """Resolve distinct, validated customer IDs without guessing names."""
+    ids=[key for value in ids if (key:=numeric_id(value)) and key!='0']
+    directory=os.environ.get('AOI_CRM_CACHE_DIR')
+    if directory:
+        from crm_customer_cache import resolve
+        return resolve(directory,load_token(),ids,known,lookup_customer_names)
+    return lookup_customer_names(ids,known)
+
+
+def lookup_customer_names(ids,known=None):
+    """Batch account API reads; a missing/inaccessible name stays unresolved."""
     names = dict(known or {})
     missing = sorted({key for value in ids if (key := numeric_id(value)) and key not in names}, key=int)
     deadline = time.monotonic() + 15
     for start in range(0, len(missing), 100):
-        if time.monotonic() >= deadline:
-            break
-        batch = missing[start:start+100]
-        try:
-            rows = query('account', ('id','accountName'), ['id in (' + ','.join(batch) + ')'], limit=len(batch))
-        except RuntimeError:
-            break
-        for row in rows:
-            key = numeric_id(row.get('id'))
-            if key in batch and isinstance(row.get('accountName'), str) and row['accountName'].strip():
-                names[key] = row['accountName'].strip()
+        pending = missing[start:start+100]
+        while pending and time.monotonic()<deadline:
+            try:
+                rows = query('account', ('id','accountName'), ['id in (' + ','.join(pending) + ')'], limit=len(pending))
+            except RuntimeError:return names
+            found=set()
+            for row in rows:
+                key = numeric_id(row.get('id'))
+                if key in pending:
+                    found.add(key)
+                    if isinstance(row.get('accountName'),str) and row['accountName'].strip():names[key]=row['accountName'].strip()
+            if not found:break
+            pending=[key for key in pending if key not in found]
+        if time.monotonic()>=deadline:break
     return names
 
 def row_summary(row, type_names, statuses, names=None):

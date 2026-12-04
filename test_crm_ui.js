@@ -1,6 +1,8 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const ctx={pages:{},esc:v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync('static/crm.js','utf8'),ctx);
+assert.equal(ctx.crmRelationLabel({'关联ID':'101','关联名称':'测试客户甲'}),'测试客户甲（ID：101）');
+assert.equal(ctx.crmRelationLabel({'关联ID':'101','关联名称':'101'}),'名称未解析（ID：101）');
 for(const events of [[{}],[{message:''}],[''],null])assert.match(ctx.crmEventMarkup(events),/等待|未收到/);
 assert.match(ctx.crmEventMarkup([{message:'读取44页',elapsed_seconds:5}]),/读取44页.*5秒/);
 assert.match(ctx.crmEventMarkup([{text:'旧字段状态'}]),/旧字段状态/);

@@ -39,7 +39,11 @@ class Routing(unittest.TestCase):
         self.service.generate=Mock(return_value='测试摘要')
         with patch.dict('os.environ',{'AOI_RAG_API_KEY':'test-only'}):
             result=self.service.query(fixtures.ADMIN,{'question':'总结2026年11月活动记录'})
-        self.assertEqual(result['mode'],'ai');self.assertIn('最近30条活动样例',result['scope'])
+        self.assertEqual(result['mode'],'ai');self.assertIn('按月份选取的30条近期活动样例',result['scope'])
+    def test_exact_adjacent_months_activity_question_queries_both_months(self):
+        self.service.query(fixtures.ADMIN,{'question':'总结2026年10月11月的活动记录 有什么值得关注的地方'})
+        self.assertEqual(self.calls[0][0],'analyze_activity_records')
+        self.assertEqual(self.calls[0][1]['months'],['2026-10','2026-11'])
 
 @unittest.skipUnless(importlib.util.find_spec('mcp'),'optional MCP dependency')
 class SoftwareFilter(unittest.TestCase):
@@ -124,3 +128,30 @@ class Activity(unittest.TestCase):
         rows=[{'内容':'测试正文','活动ID':str(n),'内容已截断':False} for n in range(50)]
         view=preview({'活动记录':rows,'匹配活动数':50,'完整扫描':True})
         self.assertFalse(view['活动原文覆盖']);self.assertEqual(view['原文输入条数'],30)
+    def test_customer_id_is_resolved_in_both_group_and_timeline(self):
+        self.api.query=Mock(side_effect=[[self.row('9',{'id':'100','entityApiKey':'account'})],[]])
+        self.api.customer_names=Mock(return_value={'100':'测试客户甲'})
+        from crm_activity import analyze
+        data=analyze(self.api,months=['2026-11'])
+        self.assertEqual(data['按关联对象汇总'][0]['关联名称'],'测试客户甲')
+        self.assertEqual(data['活动记录'][0]['关联对象'][0]['关联名称'],'测试客户甲')
+        self.assertTrue(data['客户名称完整'])
+        self.api.customer_names.assert_called_once_with(['100'],known={})
+    def test_unavailable_customer_name_keeps_id_and_does_not_join_a_project(self):
+        self.api.query=Mock(side_effect=[[self.row('9',{'id':'100','entityApiKey':'account'})],[]])
+        from crm_activity import analyze
+        data=analyze(self.api,months=['2026-11'])
+        self.assertFalse(data['客户名称完整']);self.assertEqual(data['未解析客户名称数'],1)
+        self.assertEqual(data['活动记录'][0]['关联对象'][0]['关联ID'],'100')
+        self.assertEqual(data['活动记录'][0]['关联对象'][0]['关联类型'],'客户')
+    def test_two_month_scan_counts_and_samples_cover_both_months(self):
+        from crm_activity import analyze
+        from crm_activity_report import preview
+        rows=[self.row(str(200-n),{'id':'100','entityApiKey':'account'}) for n in range(40)]
+        rows[-1]['createdAt']=int(datetime(2026,10,15,tzinfo=timezone(timedelta(hours=8))).timestamp()*1000)
+        self.api.query=Mock(side_effect=[rows,[]])
+        data=analyze(self.api,months=['2026-10','2026-11'])
+        self.assertEqual([r['匹配活动数'] for r in data['按月活动统计']],[1,39])
+        view=preview(data)
+        self.assertEqual(view['AI原文样例月份覆盖'],['2026-10','2026-11'])
+        self.assertEqual(view['原文输入条数'],30);self.assertFalse(view['活动原文覆盖'])

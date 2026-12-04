@@ -28,6 +28,16 @@ class IntentTests(unittest.TestCase):
         now=datetime(2026,12,3,tzinfo=timezone(timedelta(hours=8)))
         for text,expected in [('9 10 11三个月',['2026-09','2026-10','2026-11']),('9、10、11月',['2026-09','2026-10','2026-11']),('2026年9到11月',['2026-09','2026-10','2026-11']),('上个月',['2026-11']),('2024年2025年2026三年每个月',[f'{y}-{m:02d}' for y in (2024,2025,2026) for m in range(1,13)])]:
             self.assertEqual(requested_months(text,now=now),expected,text)
+    def test_adjacent_months_inherit_the_nearest_explicit_year(self):
+        now=datetime(2026,12,4,tzinfo=timezone(timedelta(hours=8)))
+        for text,expected in [
+            ('总结2026年10月11月的活动记录',['2026-10','2026-11']),
+            ('2025年10月和11月',['2025-10','2025-11']),
+            ('2026-10、11月',['2026-10','2026-11']),
+            ('2025年12月2026年1月2月',['2025-12','2026-01','2026-02']),
+            ('10月、11月',['2026-10','2026-11'])]:
+            self.assertEqual(requested_months(text,now=now),expected,text)
+        self.assertEqual(requested_months('2026年10月11月',{'month':'2026-09'},now=now),['2026-09'])
 
 class CachePolicyTests(unittest.TestCase):
     def setUp(self):

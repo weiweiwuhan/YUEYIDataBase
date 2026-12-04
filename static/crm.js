@@ -9,6 +9,10 @@ function crmEventMarkup(events){
   return `<div class="crm-event"><span>${index+1}</span><div>${esc(message.trim()||'未收到本步骤说明，正在等待后续状态')}${esc(elapsed)}</div></div>`;
  }).join('')||'<p>等待服务器返回执行状态…</p>';
 }
+function crmRelationLabel(link){
+ const id=String(link['关联ID']||''),name=String(link['关联名称']||'');
+ return name&&name!==id?name+'（ID：'+id+'）':'名称未解析（ID：'+id+'）';
+}
 function crmVirtualDetails(rows,label,columns,className){
  const details=document.createElement('details');details.className=className;
  const summary=document.createElement('summary');summary.textContent=label+' · 点击展开（仅展示已检索数据，不重新请求CRM）';details.append(summary);
@@ -112,10 +116,13 @@ async function crmPage(){
     article.append(crmVirtualDetails(dataset['工单'],(category?category+'清单':'工单清单')+' · 匹配 '+(dataset['匹配工单数']??dataset['工单'].length)+' 条'+(dataset['工单列表截断']?'（工具列表已截断）':''),[['编号',r=>r['工单编号']||r['工单ID']],['主题',r=>r['主题']],['客户',r=>r['客户名称']||r['客户ID']],['状态',r=>r['状态']],['创建时间',r=>r['创建时间']],['问题描述',r=>r['问题描述']||'原文未填写'],['售后分类',r=>(r['售后分类']||[]).join('、')]],'crm-case-list'));
    }
    if(result.data?.['来源对象']==='activityrecord'){
+    if(Array.isArray(result.data['按月活动统计'])){
+     const monthly=document.createElement('section');monthly.innerHTML='<h3>实际查询月份与活动数量</h3><div style="overflow:auto"><table><thead><tr><th>月份</th><th>扫描活动数</th><th>匹配活动数</th></tr></thead><tbody>'+result.data['按月活动统计'].map(row=>'<tr><td>'+esc(row['月份'])+'</td><td>'+esc(row['扫描活动数'])+'</td><td>'+esc(row['匹配活动数'])+'</td></tr>').join('')+'</tbody></table></div>';article.append(monthly);
+    }
     const section=document.createElement('section');section.innerHTML='<h3>客户 / 售前项目关联</h3>';
-    for(const group of result.data['按关联对象汇总']||[]){const button=document.createElement('button');button.type='button';button.className='crm-relation';button.textContent=group['关联类型']+' · '+group['关联名称']+' · '+group['活动数']+'条';button.onclick=()=>submit({...payload,mode:'activities',customer:'',project_name:'',customer_id:group['关联类型']==='客户'?group['关联ID']:'',project_id:group['关联类型']==='售前项目'?group['关联ID']:''});section.append(button)}
+    for(const group of result.data['按关联对象汇总']||[]){const button=document.createElement('button');button.type='button';button.className='crm-relation';button.textContent=group['关联类型']+' · '+crmRelationLabel(group)+' · '+group['活动数']+'条';button.onclick=()=>submit({...payload,mode:'activities',customer:'',project_name:'',customer_id:group['关联类型']==='客户'?group['关联ID']:'',project_id:group['关联类型']==='售前项目'?group['关联ID']:''});section.append(button)}
     article.append(section);
-    article.append(crmVirtualDetails(result.data['活动记录']||[],'活动时间线 · 匹配'+result.data['匹配活动数']+'条，返回'+(result.data['活动记录']||[]).length+'条'+(result.data['活动列表截断']?'（展示已达上限，请按客户/项目收敛范围）':''),[['创建时间',r=>r['创建时间']],['客户 / 项目',r=>(r['关联对象']||[]).map(x=>x['关联类型']+'：'+x['关联名称']).join('；')],['活动原文',r=>r['内容']],['发布人',r=>r['发布人']]],'crm-activity-list'));
+    article.append(crmVirtualDetails(result.data['活动记录']||[],'活动时间线 · 匹配'+result.data['匹配活动数']+'条，返回'+(result.data['活动记录']||[]).length+'条'+(result.data['活动列表截断']?'（展示已达上限，请按客户/项目收敛范围）':''),[['创建时间',r=>r['创建时间']],['客户 / 项目',r=>(r['关联对象']||[]).map(x=>x['关联类型']+'：'+crmRelationLabel(x)).join('；')],['活动原文',r=>r['内容']],['发布人',r=>r['发布人']]],'crm-activity-list'));
    }
    if(Array.isArray(result.data?.['合同']))article.append(crmVirtualDetails(result.data['合同'],'订单列表 · '+result.data['合同'].length+' 条 · '+(result.data['完整扫描']?'已读取全部分页':'扫描尚未完整'),[['编号',r=>r['合同编号']||r['合同ID']],['客户',r=>r['客户']||r['客户ID']],['创建时间',r=>r['创建时间']],['金额原值',r=>r['合同金额']],['审批状态',r=>r['审批状态']]],'crm-order-list'));
    conversation.push({role:'user',content:payload.question.slice(0,2000)},{role:'assistant',content:(result.answer+'\n查询条件：'+JSON.stringify({...result.plan,next_cursor:result.data?.['下一页游标']})).slice(0,3000)});
