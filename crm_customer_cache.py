@@ -17,9 +17,9 @@ import time
 def resolve(directory,token,ids,known,lookup):
     keys=list(dict.fromkeys(str(value).lstrip('0') for value in ids if re.fullmatch(r'[0-9]{1,40}',str(value)) and str(value).strip('0')))
     names={key:value.strip() for key,value in (known or {}).items() if key in keys and isinstance(value,str) and value.strip() and value.strip()!=key}
-    try:ttl=int(os.environ.get('AOI_CRM_CACHE_TTL_SECONDS','300'))
-    except ValueError:raise ValueError('AOI_CRM_CACHE_TTL_SECONDS须为0至3600的整数') from None
-    if not 0<=ttl<=3600:raise ValueError('AOI_CRM_CACHE_TTL_SECONDS须为0至3600的整数')
+    try:ttl=int(os.environ.get('AOI_CRM_CUSTOMER_NAME_TTL_SECONDS','86400'))
+    except ValueError:raise ValueError('客户名称缓存有效期须为0至604800秒') from None
+    if not 0<=ttl<=604800:raise ValueError('客户名称缓存有效期须为0至604800秒')
     if not keys:return names
     refresh=any(os.environ.get(k)=='1' for k in ('AOI_CRM_CACHE_REFRESH','AOI_CRM_CACHE_FORCE_FULL'))
     path=Path(directory)/('account-names-'+hashlib.sha256(token.encode()).hexdigest()+'.sqlite')

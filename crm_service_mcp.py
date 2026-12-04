@@ -21,7 +21,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.22.3"
+MCP_SCRIPT_VERSION = "1.22.4"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -526,15 +526,16 @@ def case_date(value):
 
 
 
-def customer_names(ids, known=None):
+def customer_names(ids, known=None,progress=None):
     """Resolve distinct, validated customer IDs without guessing names."""
     ids=[key for value in ids if (key:=numeric_id(value)) and key!='0']
     CUSTOMER_NAME_CONTEXT.status={'模式':'缓存或引用已有名称','请求客户数':len(set(ids))}
     directory=os.environ.get('AOI_CRM_CACHE_DIR')
+    lookup=lambda values,existing:lookup_customer_names(values,existing,progress=progress)
     if directory:
         from crm_customer_cache import resolve
-        names=resolve(directory,load_token(),ids,known,lookup_customer_names)
-    else:names=lookup_customer_names(ids,known)
+        names=resolve(directory,load_token(),ids,known,lookup)
+    else:names=lookup_customer_names(ids,known,progress=progress)
     CUSTOMER_NAME_CONTEXT.status.update(已解析客户数=sum(key in names for key in set(ids)),未解析客户数=sum(key not in names for key in set(ids)))
     return names
 
@@ -543,10 +544,10 @@ def customer_name_status():
     return dict(getattr(CUSTOMER_NAME_CONTEXT,'status',{}))
 
 
-def lookup_customer_names(ids,known=None):
+def lookup_customer_names(ids,known=None,progress=None):
     """Batch account API reads; a missing/inaccessible name stays unresolved."""
     from crm_accounts import lookup
-    names,status=lookup(sys.modules[__name__],ids,known)
+    names,status=lookup(sys.modules[__name__],ids,known,progress=progress)
     CUSTOMER_NAME_CONTEXT.status={**getattr(CUSTOMER_NAME_CONTEXT,'status',{}),'模式':'读取客户API',**status}
     return names
 

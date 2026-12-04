@@ -44,6 +44,26 @@ class Routing(unittest.TestCase):
         self.service.query(fixtures.ADMIN,{'question':'总结2026年10月11月的活动记录 有什么值得关注的地方'})
         self.assertEqual(self.calls[0][0],'analyze_activity_records')
         self.assertEqual(self.calls[0][1]['months'],['2026-10','2026-11'])
+    def test_activity_plan_does_not_leak_default_aftersales_type(self):
+        result=self.service.query(fixtures.ADMIN,{'question':'总结2026年10月11月活动记录','case_type':'售后'})
+        self.assertEqual(result['plan']['case_type'],'')
+        self.assertNotIn('case_type',self.calls[0][1])
+    def test_wrong_activity_scope_is_retried_automatically_without_another_crm_scan(self):
+        self.service.caller=Mock(return_value={'来源对象':'activityrecord','匹配活动数':1,'完整扫描':True,'客户名称完整':True,
+            '活动记录':[{'活动ID':'901','创建时间':'2026-10-01','内容':'合成记录','关联对象':[{'关联类型':'客户','关联ID':'101','关联名称':'测试客户甲'}]}]})
+        self.service.generate=Mock(side_effect=['售后类型口径：仅售后活动。','客户101有推进信号（活动ID 901）。'])
+        with patch.dict('os.environ',{'AOI_RAG_API_KEY':'test-only'}):
+            result=self.service.query(fixtures.ADMIN,{'question':'总结2026年10月11月活动记录'})
+        self.assertEqual(self.service.generate.call_count,2);self.service.caller.assert_called_once()
+        self.assertEqual(result['mode'],'ai');self.assertIn('测试客户甲（ID：101）',result['answer'])
+        self.assertNotIn('售后类型口径',result['answer'])
+    def test_repeated_wrong_ai_scope_keeps_program_verified_report(self):
+        self.service.caller=Mock(return_value={'来源对象':'activityrecord','匹配活动数':0,'完整扫描':True,'活动记录':[]})
+        self.service.generate=Mock(return_value='售后类型口径：匹配售后活动。')
+        with patch.dict('os.environ',{'AOI_RAG_API_KEY':'test-only'}):
+            result=self.service.query(fixtures.ADMIN,{'question':'总结2026年10月11月活动记录'})
+        self.assertEqual(self.service.generate.call_count,2);self.assertEqual(result['mode'],'retrieval')
+        self.assertIn('全部类型',result['answer']);self.assertNotIn('售后类型口径',result['answer'])
 
 @unittest.skipUnless(importlib.util.find_spec('mcp'),'optional MCP dependency')
 class SoftwareFilter(unittest.TestCase):

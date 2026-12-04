@@ -163,7 +163,9 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
     customer_ids=list(dict.fromkeys(priority+customer_ids))
     known={identity:names[('客户',identity)] for identity in customer_ids if names[('客户',identity)]!=identity}
     if progress and customer_ids:progress(raw,'正在按客户ID批量核对客户名称')
-    resolved={**known,**api.customer_names(customer_ids,known=known)} if customer_ids else {}
+    options={'known':known}
+    if progress:options['progress']=lambda count,message:progress(raw+count,message)
+    resolved={**known,**api.customer_names(customer_ids,**options)} if customer_ids else {}
     for identity in customer_ids:
         if resolved.get(identity):names[('客户',identity)]=resolved[identity]
     for entry in ordered:
@@ -179,6 +181,7 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
         matched.append(entry)
     matched.reverse()
     return {'来源对象':'activityrecord','月份列表':months,'时间范围':'所选月份' if months else period or '未限定日期','完整扫描':complete,'扫描活动数':raw,'匹配活动数':matched_total,
+            '活动类型口径':'全部活动类型；仅按创建时间和明确客户/项目关联筛选，未按售后业务类型过滤',
             '按月活动统计':[{'月份':m,'扫描活动数':month_scans[m],'匹配活动数':month_matches[m]} for m in sorted(set(months) or month_scans)],
             '未解析客户或项目关联数':unbound,'无正文活动数':missing_text,'已识别字段':fields,'缓存状态':cache_info,
             '客户名称完整':unresolved_names==0,'未解析客户名称数':unresolved_names,'客户名称来源':'引用字段及销售易account元数据识别的名称字段；缺失名称批量查询，已查询名称使用私有短期缓存',

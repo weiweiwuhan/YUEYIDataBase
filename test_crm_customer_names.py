@@ -10,7 +10,7 @@ from crm_customer_cache import resolve
 class CustomerCache(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        env=patch.dict(os.environ,{'AOI_CRM_CACHE_TTL_SECONDS':'300','AOI_CRM_CACHE_REFRESH':'0','AOI_CRM_CACHE_FORCE_FULL':'0'})
+        env=patch.dict(os.environ,{'AOI_CRM_CUSTOMER_NAME_TTL_SECONDS':'300','AOI_CRM_CACHE_REFRESH':'0','AOI_CRM_CACHE_FORCE_FULL':'0'})
         env.start();self.addCleanup(env.stop)
     def test_rephrased_question_reuses_names_but_new_ids_are_looked_up(self):
         lookup=Mock(return_value={'101':'测试客户甲'})
@@ -53,4 +53,4 @@ class NameAPI(unittest.TestCase):
             result=api.lookup_customer_names(['101','102'])
         self.assertEqual(result,{'101':'测试客户甲','102':'测试客户乙'})
         self.assertEqual(query.call_count,2)
-        self.assertEqual(query.call_args.args[2],['id in (102)'])
+        self.assertEqual(query.call_args.args[2],['id = 102'])

@@ -2,10 +2,36 @@
 import re
 
 
+def scope_conflict(answer,data):
+    if re.search(r'售后类型口径|仅[^\n。]{0,30}售后(?:类型|活动)|匹配售后活动',answer):
+        return '本次查询全部活动类型，不能称为售后类型筛选或售后活动总量'
+    has_names=data.get('客户名称完整') or any(link.get('关联名称') and link['关联名称']!=link['关联ID'] for row in data.get('活动记录',[]) for link in row.get('关联对象',[]) if link['关联类型']=='客户')
+    if has_names and re.search(r'客户名称(?:全部|均)未解析|[0-9,，]+个客户名称均未补齐',answer):
+        return '工具已补齐客户名称，不能声称全部未解析'
+    return None
+
+
+def checked_summary(answer,data,retry):
+    reason=scope_conflict(answer,data)
+    if not reason:return answer,True
+    try:corrected=retry(reason)
+    except Exception:corrected=''
+    if not corrected or scope_conflict(corrected,data):
+        return report(data)+'\n\nAI摘要与实际查询口径不一致，已保留程序核对的统计及活动清单。',False
+    return corrected,True
+
+
 def reference_report(answer,data):
     """Append only source-verified relations for activities actually cited by AI."""
     cited=list(dict.fromkeys(re.findall(r'活动\s*(?:ID|编号)?\s*[:：#]?\s*([1-9][0-9]{0,39})',answer,re.I)))
     records={row['活动ID']:row for row in data.get('活动记录',[])}
+    # Replace a bare customer ID only when a name is present in this query's
+    # actual customer references. The model never chooses the mapping.
+    names={link['关联ID']:link['关联名称'] for row in records.values() for link in row.get('关联对象',[]) if link['关联类型']=='客户' and link.get('关联名称') and link['关联名称']!=link['关联ID']}
+    def replace_customer(match):
+        identity=match['identity']
+        return '客户 '+names[identity]+'（ID：'+identity+'）' if identity in names else match[0]
+    answer=re.sub(r'客户\s*(?:ID\s*)?(?:\*\*)?(?P<identity>[1-9][0-9]{0,39})(?:\*\*)?(?![0-9])',replace_customer,answer)
     lines=[]
     for identity in cited:
         if identity not in records:continue
@@ -23,6 +49,7 @@ def reference_report(answer,data):
 def report(data):
     period=', '.join(data.get('月份列表',[])) or {'this_week':'本周','last_week':'上周'}.get(data.get('时间范围'),data.get('时间范围','未限定'))
     lines=['活动范围：'+period+'；按创建时间、北京时间。',
+           '活动类型：全部类型，未按售后业务类型过滤。',
            '匹配活动 '+str(data.get('匹配活动数',0))+' 条；'+('已完整扫描。' if data.get('完整扫描') else '扫描未完整，以下仅为已读取部分。'),
            '未解析客户/售前项目关联 '+str(data.get('未解析客户或项目关联数',0))+' 条，不自动猜项目。',
            '客户/售前项目活动数量：']

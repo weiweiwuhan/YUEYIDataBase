@@ -47,6 +47,7 @@ def route(service,payload):
         from crm_periods import requested_months
         normalized=service.plan({**payload,'mode':'activities','month':''})
         step=dict(zip(('question','mode','month','customer','case_type'),normalized));step['month']=''
+        step['case_type']=''
         step['months']=requested_months(question,payload)
         step['period']='last_week' if '上周' in question else 'this_week' if '本周' in question or '这周' in question else ''
         for key in ('project_name','project_id','customer_id'):step[key]=payload.get(key,'')
