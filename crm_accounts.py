@@ -1,0 +1,104 @@
+"""Account schema and name decoding; values never become diagnostic messages."""
+from collections import Counter
+import re
+import time
+from crm_dates import field_value
+
+
+def fields(payload):
+    nodes=[payload]
+    for _ in range(4):
+        for node in list(nodes):
+            if not isinstance(node,dict):continue
+            for key in ('data','result','schema','description'):
+                child=node.get(key)
+                if isinstance(child,dict) and not any(child is other for other in nodes):nodes.append(child)
+    return next((node['fields'] for node in nodes if isinstance(node,dict) and isinstance(node.get('fields'),list)),[])
+
+
+def field_key(field):
+    return next((field[k] for k in ('propertyname','apiKey','apikey','apiName','name') if isinstance(field.get(k),str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',field[k])),None)
+
+
+def name_field(payload):
+    definitions=[f for f in fields(payload) if isinstance(f,dict) and field_key(f)]
+    available=[f for f in definitions if f.get('enabled') is not False and f.get('queryable') is not False]
+    for labels in (('客户名称','客户全称'),('公司名称','企业名称')):
+        matches={field_key(f) for f in available if str(f.get('label','')).strip() in labels}
+        if len(matches)>1:raise ValueError('客户名称字段不唯一，需要核对元数据')
+        if matches:return next(iter(matches)),'元数据标签'
+    marked={field_key(f) for f in available if f.get('isNameField') is True or f.get('nameField') is True}
+    if len(marked)>1:raise ValueError('客户主名称字段不唯一，需要核对元数据')
+    if marked:return next(iter(marked)),'元数据主名称字段'
+    if any(field_key(f)=='accountName' for f in available):return 'accountName','元数据标准字段'
+    generic={field_key(f) for f in available if str(f.get('label','')).strip()=='名称'}
+    if len(generic)>1:raise ValueError('客户名称字段不唯一，需要核对元数据')
+    if generic:return next(iter(generic)),'元数据名称标签'
+    if any(field_key(f)=='accountName' for f in definitions):raise ValueError('客户名称字段不可查询')
+    # Compatibility with tenants that omit the standard name field in metadata.
+    # A rejected query is reported, not silently turned into "no customer".
+    return 'accountName','兼容标准字段，元数据未确认'
+
+
+def text(value,depth=0):
+    if isinstance(value,str):return value.strip() or None
+    if isinstance(value,dict) and depth<4:
+        if 'value' in value and value['value'] in (None,''):return None
+        for key in ('value','displayValue','name','label','text'):
+            result=text(value.get(key),depth+1)
+            if result:return result
+    return None
+
+
+def failure(error):
+    message=str(error)
+    status=re.search(r'HTTP ([1-5][0-9]{2})',message)
+    code=re.search(r'业务码 ([0-9]{1,12})',message)
+    result={'错误类别':'接口读取失败'}
+    if status:result['HTTP状态']=int(status[1])
+    if code:result['业务码']=code[1]
+    if isinstance(error,ValueError):result['错误类别']='字段定义待核对'
+    elif status and status[1] in ('401','403'):result['错误类别']='授权或接口权限受限'
+    elif '过期' in message or '尚未授权' in message:result['错误类别']='本机授权无效或过期'
+    elif 'Windows' in message:result['错误类别']='需要本机Windows授权环境'
+    elif 'Timeout' in message or '超时' in message:result['错误类别']='接口超时'
+    return result
+
+
+def schema(api):
+    try:
+        payload=api.crm_get('/rest/data/v2.0/xobjects/account/description')
+    except RuntimeError as exc:
+        return 'accountName',{'名称字段':'accountName','字段依据':'兼容标准字段，元数据读取失败','元数据检查':failure(exc)}
+    key,source=name_field(payload)
+    return key,{'名称字段':key,'字段依据':source}
+
+
+def lookup(api,ids,known=None):
+    names=dict(known or {})
+    missing=list(dict.fromkeys(key for value in ids if (key:=api.numeric_id(value)) and key!='0' and key not in names))
+    info={'请求补齐数':len(missing),'读取批次数':0,'返回记录数':0,'已补齐数':0}
+    if not missing:return names,info
+    try:key,details=schema(api)
+    except ValueError as exc:return names,{**info,**failure(exc)}
+    info.update(details);deadline=time.monotonic()+15;types=Counter()
+    for start in range(0,len(missing),100):
+        pending=missing[start:start+100]
+        while pending and time.monotonic()<deadline:
+            info['读取批次数']+=1
+            try:rows=api.query('account',('id',key),['id in ('+','.join(pending)+')'],limit=len(pending))
+            except RuntimeError as exc:
+                info.update(failure(exc));info['已补齐数']=sum(k in names for k in missing)
+                return names,info
+            info['返回记录数']+=len(rows);found=set()
+            for row in rows:
+                identity=api.numeric_id(field_value(row,'id'))
+                if identity not in pending:continue
+                found.add(identity);value=field_value(row,key);types[type(value).__name__]+=1
+                name=text(value)
+                if name and name!=identity:names[identity]=name
+            if not found:break
+            pending=[identity for identity in pending if identity not in found]
+        if time.monotonic()>=deadline:info['达到读取时间预算']=True;break
+    info.update(名称值类型=dict(types),已补齐数=sum(k in names for k in missing))
+    return names,info

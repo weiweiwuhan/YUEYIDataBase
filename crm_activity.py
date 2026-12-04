@@ -145,6 +145,10 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
     # Counts/groups cover the scan; a bounded timeline never claims to be exhaustive.
     ordered=[entry for _,_,entry in sorted(matched,reverse=True)]
     customer_ids=[identity for category,identity in groups if category=='客户']
+    from crm_activity_report import preview
+    samples=preview({'活动记录':list(reversed(ordered))})['活动原文样例']
+    priority=[link['关联ID'] for row in samples for link in row['关联对象'] if link['关联类型']=='客户']
+    customer_ids=list(dict.fromkeys(priority+customer_ids))
     known={identity:names[('客户',identity)] for identity in customer_ids if names[('客户',identity)]!=identity}
     if progress and customer_ids:progress(raw,'正在按客户ID批量核对客户名称')
     resolved={**known,**api.customer_names(customer_ids,known=known)} if customer_ids else {}
@@ -165,7 +169,8 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
     return {'来源对象':'activityrecord','月份列表':months,'时间范围':'所选月份' if months else period or '未限定日期','完整扫描':complete,'扫描活动数':raw,'匹配活动数':matched_total,
             '按月活动统计':[{'月份':m,'扫描活动数':month_scans[m],'匹配活动数':month_matches[m]} for m in sorted(set(months) or month_scans)],
             '未解析客户或项目关联数':unbound,'无正文活动数':missing_text,'已识别字段':fields,'缓存状态':cache_info,
-            '客户名称完整':unresolved_names==0,'未解析客户名称数':unresolved_names,'客户名称来源':'引用字段名称及销售易account.accountName；缺失名称批量查询，已查询名称使用私有短期缓存',
+            '客户名称完整':unresolved_names==0,'未解析客户名称数':unresolved_names,'客户名称来源':'引用字段及销售易account元数据识别的名称字段；缺失名称批量查询，已查询名称使用私有短期缓存',
+            '客户名称解析状态':getattr(api,'customer_name_status',lambda:{})(),
             '客户筛选':customer_name or customer_id,'项目筛选':project_name or project_id,
             '按关联对象汇总':[{'关联类型':kind,'关联ID':identity,'关联名称':names[(kind,identity)],'名称已解析':names[(kind,identity)]!=identity,'活动数':n} for (kind,identity),n in groups.most_common(100)],'关联汇总截断':len(groups)>100,
             '活动记录':matched[:5000],'活动列表截断':matched_total>len(matched),

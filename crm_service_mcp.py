@@ -9,6 +9,7 @@ import secrets
 import sys
 from pathlib import Path
 import time
+import threading
 import webbrowser
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -20,7 +21,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.22.1"
+MCP_SCRIPT_VERSION = "1.22.2"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -39,6 +40,7 @@ SUMMARY_FIELDS = CASE_FIELDS + ("customItem22__c", "caseDescription")
 
 mcp = FastMCP("xiaoshouyi-crm")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+CUSTOMER_NAME_CONTEXT=threading.local()
 
 
 def credential_store():
@@ -524,33 +526,25 @@ def case_date(value):
 def customer_names(ids, known=None):
     """Resolve distinct, validated customer IDs without guessing names."""
     ids=[key for value in ids if (key:=numeric_id(value)) and key!='0']
+    CUSTOMER_NAME_CONTEXT.status={'模式':'缓存或引用已有名称','请求客户数':len(set(ids))}
     directory=os.environ.get('AOI_CRM_CACHE_DIR')
     if directory:
         from crm_customer_cache import resolve
-        return resolve(directory,load_token(),ids,known,lookup_customer_names)
-    return lookup_customer_names(ids,known)
+        names=resolve(directory,load_token(),ids,known,lookup_customer_names)
+    else:names=lookup_customer_names(ids,known)
+    CUSTOMER_NAME_CONTEXT.status.update(已解析客户数=sum(key in names for key in set(ids)),未解析客户数=sum(key not in names for key in set(ids)))
+    return names
+
+
+def customer_name_status():
+    return dict(getattr(CUSTOMER_NAME_CONTEXT,'status',{}))
 
 
 def lookup_customer_names(ids,known=None):
     """Batch account API reads; a missing/inaccessible name stays unresolved."""
-    names = dict(known or {})
-    missing = sorted({key for value in ids if (key := numeric_id(value)) and key not in names}, key=int)
-    deadline = time.monotonic() + 15
-    for start in range(0, len(missing), 100):
-        pending = missing[start:start+100]
-        while pending and time.monotonic()<deadline:
-            try:
-                rows = query('account', ('id','accountName'), ['id in (' + ','.join(pending) + ')'], limit=len(pending))
-            except RuntimeError:return names
-            found=set()
-            for row in rows:
-                key = numeric_id(row.get('id'))
-                if key in pending:
-                    found.add(key)
-                    if isinstance(row.get('accountName'),str) and row['accountName'].strip():names[key]=row['accountName'].strip()
-            if not found:break
-            pending=[key for key in pending if key not in found]
-        if time.monotonic()>=deadline:break
+    from crm_accounts import lookup
+    names,status=lookup(sys.modules[__name__],ids,known)
+    CUSTOMER_NAME_CONTEXT.status={**getattr(CUSTOMER_NAME_CONTEXT,'status',{}),'模式':'读取客户API',**status}
     return names
 
 def row_summary(row, type_names, statuses, names=None):

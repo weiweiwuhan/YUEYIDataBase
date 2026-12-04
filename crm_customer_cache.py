@@ -15,7 +15,7 @@ import time
 
 
 def resolve(directory,token,ids,known,lookup):
-    keys=sorted({str(value).lstrip('0') for value in ids if re.fullmatch(r'[0-9]{1,40}',str(value)) and str(value).strip('0')},key=int)
+    keys=list(dict.fromkeys(str(value).lstrip('0') for value in ids if re.fullmatch(r'[0-9]{1,40}',str(value)) and str(value).strip('0')))
     names={key:value.strip() for key,value in (known or {}).items() if key in keys and isinstance(value,str) and value.strip() and value.strip()!=key}
     try:ttl=int(os.environ.get('AOI_CRM_CACHE_TTL_SECONDS','300'))
     except ValueError:raise ValueError('AOI_CRM_CACHE_TTL_SECONDS须为0至3600的整数') from None

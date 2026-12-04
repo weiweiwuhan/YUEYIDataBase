@@ -210,6 +210,8 @@ def run_bundle(bundle,question,page_size=20):
         selected.sort(key=lambda r:int(r['id']),reverse=True)
         return [{key:field_value(row,key) for key in fields} for row in selected[:min(limit,page_size)]]
     def get(path,params=None):
+        if path=='/rest/data/v2.0/xobjects/account/description':
+            return {'data':{'fields':[{'name':'id','label':'内部ID'},{'name':'accountName','label':'客户名称'}]}}
         match=re.fullmatch('/rest/data/v2.0/xobjects/(order|serviceCase|activityrecord)/description',path)
         if not match:raise ValueError('离线回放禁止访问未登记接口')
         return {'data':objects[match[1]]['metadata']}

@@ -1,4 +1,25 @@
 """Complete relation counts plus explicitly bounded activity text summaries."""
+import re
+
+
+def reference_report(answer,data):
+    """Append only source-verified relations for activities actually cited by AI."""
+    cited=list(dict.fromkeys(re.findall(r'活动\s*(?:ID|编号)?\s*[:：#]?\s*([1-9][0-9]{0,39})',answer,re.I)))
+    records={row['活动ID']:row for row in data.get('活动记录',[])}
+    lines=[]
+    for identity in cited:
+        if identity not in records:continue
+        links=records[identity].get('关联对象',[])
+        labels=[]
+        for link in links[:5]:
+            name=link.get('关联名称')
+            if not name or name==link['关联ID']:name='名称未解析'
+            labels.append(link['关联类型']+'：'+name+'（ID：'+link['关联ID']+'）')
+        lines.append('活动 '+identity+' → '+('；'.join(labels) or '客户/项目关联尚未解析'))
+        if len(lines)>=50:break
+    return answer+('\n\n摘要引用的活动与客户/项目（程序核对）：\n'+'\n'.join(lines) if lines else '')
+
+
 def report(data):
     period=', '.join(data.get('月份列表',[])) or {'this_week':'本周','last_week':'上周'}.get(data.get('时间范围'),data.get('时间范围','未限定'))
     lines=['活动范围：'+period+'；按创建时间、北京时间。',
