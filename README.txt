@@ -1,6 +1,11 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.23.0
+AOI DATAS · 岳一科技数据资产中枢 V1.23.1
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.23.1 数据回退排查
+- data/aoi.db仍被Git跟踪；git stash可能暂存本机新库并还原旧库。
+- 先停服备份整个data和保留stash；使用独立recover_data.py导出核对，不直接stash pop。
+- 详见docs/operations/DATA_RECOVERY.md；工具不自动恢复或删除原库。
 
 1.23.0 目录整理与开发手册
 - CRM资料检索紧邻AI智能问答助手，仅管理员可见。
