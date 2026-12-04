@@ -1,6 +1,11 @@
-AOI DATAS · 岳一科技数据资产中枢 V1.23.1
+AOI DATAS · 岳一科技数据资产中枢 V1.23.2
 
 完整使用说明见 README.md；当前版本和更新时间见 version.json。
+
+1.23.2 创建工程外恢复副本
+- recover_data.py prepare校验已导出主库SHA256并复制完整附件备份，拒绝覆盖现有目录。
+- 校验数据库、外键和本地文件后生成固定AOI_DATA的start-recovered.bat，不自动启动。
+- 原账号ID、密码、原库及stash保留；恢复步骤见docs/operations/DATA_RECOVERY.md。
 
 1.23.1 数据回退排查
 - data/aoi.db仍被Git跟踪；git stash可能暂存本机新库并还原旧库。

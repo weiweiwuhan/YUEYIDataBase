@@ -1,4 +1,4 @@
-"""Standalone, read-only AOI database discovery. No application imports or restore."""
+"""Standalone recovery: inspect originals read-only, or prepare a new external copy."""
 import argparse
 from datetime import datetime, timezone, timedelta
 import hashlib
@@ -9,6 +9,8 @@ import sqlite3
 import tempfile
 import shutil
 import subprocess
+import sys
+import re
 
 TABLES = ('app_users', 'projects', 'products', 'assets', 'images', 'engineering_projects',
           'technical_agreements', 'after_sales', 'model_tests', 'technical_experiences',
@@ -156,13 +158,140 @@ def inspect_stashes(repo, export_dir=None):
     return result
 
 
+def verify_prepared_data(database, data_root):
+    """Inspect only the new copy. Existence/size checks do not imply file hashes."""
+    report = inspect_database(database)
+    if not report['可读取']:
+        raise ValueError('复制后的数据库无法读取；原库和备份未改变')
+    connection = sqlite3.connect(Path(database).resolve().as_uri()+'?mode=ro', uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        check = [r[0] for r in connection.execute('PRAGMA quick_check')]
+        if check != ['ok']:
+            raise ValueError('复制后的数据库完整性检查未通过；请保留输出目录继续排查')
+        violations = list(connection.execute('PRAGMA foreign_key_check'))
+        report['数据库快速检查'] = 'ok'
+        report['外键异常数'] = len(violations)
+        # Returning IDs only avoids disclosing names or business content in reports.
+        uploads = (Path(data_root)/'uploads').resolve()
+        checked, missing, mismatched, uncheckable = 0, [], [], []
+        tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'assets' in tables:
+            fields = {r[1] for r in connection.execute('PRAGMA table_info(assets)')}
+            if {'id', 'relative_path', 'storage_mode'} <= fields:
+                for row in connection.execute("SELECT * FROM assets WHERE storage_mode='file'"):
+                    rel = str(row['relative_path'] or '').replace('\\', '/')
+                    if not rel:
+                        uncheckable.append(row['id'])
+                        continue
+                    path = (uploads/rel).resolve()
+                    checked += 1
+                    if not path.is_relative_to(uploads) or not path.is_file():
+                        missing.append(row['id'])
+                    elif 'file_size' in fields and row['file_size'] is not None and row['file_size'] > 0 and path.stat().st_size != row['file_size']:
+                        mismatched.append(row['id'])
+        report['上传资料核对'] = {'已核对本地路径数': checked, '缺失文件资源ID': missing,
+                                '大小不一致资源ID': mismatched, '无本地相对路径资源ID': uncheckable,
+                                '说明': '仅核对assets本地文件存在性与已登记大小；不等于文件内容或所有外部链接均已验证'}
+        return report
+    finally:
+        connection.close()
+
+
+def prepare_data(database, source_data, output_data, repo, expected_sha256, python=None):
+    """Assemble an EXTERNAL, NEW directory. Never writes to originals or Git.
+
+    The exported stash DB is combined with a preserved full data directory.
+    Root DB journals from the old worktree must not be paired with this DB.
+    Copying happens only in a newly reserved output; failed output is retained.
+    """
+    database = Path(database).resolve()
+    source_data = Path(source_data).resolve()
+    output_data = Path(output_data).resolve()
+    repo = Path(repo).resolve()
+    if not database.is_file() or not source_data.is_dir() or not (repo/'app.py').is_file():
+        raise ValueError('数据库、备份目录或网站入口不存在；未创建恢复目录')
+    if not re.fullmatch('[0-9a-fA-F]{64}', expected_sha256):
+        raise ValueError('需要诊断报告中的64位主库SHA256')
+    if digest(database) != expected_sha256.lower():
+        raise ValueError('数据库指纹与报告不符，未复制或切换')
+    for protected in (repo, source_data, database.parent):
+        if output_data.is_relative_to(protected) or protected.is_relative_to(output_data):
+            raise ValueError('恢复目录必须与工程、备份和导出库目录彼此独立')
+    if output_data.exists():
+        raise FileExistsError('恢复目录已存在，不会覆盖：'+str(output_data))
+    # A launcher is generated for a local Windows user; reject batch expansion.
+    python = str(python or sys.executable)
+    for value in (str(output_data), str(repo), python):
+        if any(c in value for c in ('%', '\r', '\n', '"')):
+            raise ValueError('路径含有启动脚本不支持的字符；请选普通目录名')
+    output_data.mkdir(parents=True, exist_ok=False)
+    ready = output_data/'recovery-ready.json'
+    root_db_files = {'aoi.db', 'aoi.db-wal', 'aoi.db-shm', 'aoi.db-journal'}
+    def exclude(directory, names):
+        return [name for name in names if name in root_db_files] if Path(directory).resolve() == source_data else []
+    try:
+        print('正在复制备份中的附件、配置及其他模块数据；原目录保持不变……', flush=True)
+        shutil.copytree(source_data, output_data, ignore=exclude, dirs_exist_ok=True)
+        # Never trust an earlier ready marker/launcher copied from another backup.
+        ready.unlink(missing_ok=True)
+        (output_data/'start-recovered.bat').unlink(missing_ok=True)
+        shutil.copyfile(database, output_data/'aoi.db')
+        if digest(output_data/'aoi.db') != expected_sha256.lower() or digest(database) != expected_sha256.lower():
+            raise ValueError('复制期间数据库发生变化；请保持停服并保留原文件')
+        report = verify_prepared_data(output_data/'aoi.db', output_data)
+        report.update(来源主库=str(database), 附件备份目录=str(source_data),
+                      说明='已创建独立恢复副本。尚未启动网站或验证登录；账号ID和密码哈希未修改。原库、备份及stash未修改。')
+        # Reports have no passwords, account names or business text.
+        (output_data/'recovery-verification.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        if report['外键异常数'] or report['上传资料核对']['缺失文件资源ID'] or report['上传资料核对']['大小不一致资源ID']:
+            raise ValueError('副本已保存，但外键或上传文件核对有异常；先查看recovery-verification.json，未生成启动入口')
+        script = ('@echo off\nsetlocal DisableDelayedExpansion\nchcp 65001 >nul\n'
+                  'cd /d "'+str(repo)+'"\nif errorlevel 1 exit /b 1\n'
+                  'if not exist "'+str(ready)+'" exit /b 1\n'
+                  'set "AOI_DATA='+str(output_data)+'"\nset "DB_ENGINE=sqlite"\n'
+                  'echo AOI_DATA="%AOI_DATA%"\n'
+                  '"'+python+'" "'+str(repo/'app.py')+'" --no-browser\npause\n')
+        # CRLF ASCII commands plus UTF-8 filesystem paths, consistent with existing launchers.
+        (output_data/'start-recovered.bat').write_bytes(script.replace('\n','\r\n').encode('utf-8'))
+        ready.write_text(json.dumps({'database_sha256_before_start': expected_sha256.lower(),
+                                    'data_directory': str(output_data), 'website_validated': False}, indent=2)+'\n', encoding='utf-8')
+        print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+        print('恢复副本已就绪，尚未启动网站。启动入口：'+str(output_data/'start-recovered.bat'), flush=True)
+        return report
+    except Exception:
+        ready.unlink(missing_ok=True)
+        (output_data/'start-recovered.bat').unlink(missing_ok=True)
+        (output_data/'RECOVERY_INCOMPLETE.txt').write_text('复制或核对未完成。不要从此目录启动；原库与备份未改变。保留此目录继续排查。\n', encoding='utf-8')
+        raise
+
+
+def prepare_main(argv):
+    parser = argparse.ArgumentParser(description='从已验证的stash主库及完整data备份，创建独立恢复目录')
+    parser.add_argument('--database', type=Path, required=True)
+    parser.add_argument('--source-data', type=Path, required=True)
+    parser.add_argument('--output-data', type=Path, required=True)
+    parser.add_argument('--repo', type=Path, required=True)
+    parser.add_argument('--expected-sha256', required=True)
+    args = parser.parse_args(argv)
+    try:
+        prepare_data(args.database, args.source_data, args.output_data, args.repo, args.expected_sha256)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print('未切换网站数据：'+str(exc), file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv=None):
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == 'prepare':
+        return prepare_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', action='append', default=[], help='待扫描目录或盘符，可以重复传入')
     parser.add_argument('--report', required=True, type=Path, help='新建诊断JSON；已有报告不覆盖')
     parser.add_argument('--repo', type=Path, help='只读检查工程Git跟踪及stash')
     parser.add_argument('--export-stashes', type=Path, help='将stash中的数据库导出到全新外部目录，绝不应用stash')
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     if not args.root and not args.repo:
         parser.error('至少指定--root或--repo')
     if args.export_stashes and not args.repo:
