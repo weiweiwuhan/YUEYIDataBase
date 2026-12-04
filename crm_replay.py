@@ -19,7 +19,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-ENUM_LABELS={'审批状态','审批结果','订单状态','合同状态','币种','货币','工单状态','业务类型','工单类型','工单类型（售后）','工单类型(售后)','售后问题类型','故障类型','问题类型'}
+ENUM_LABELS={'活动记录类型','活动类型','审批状态','审批结果','订单状态','合同状态','币种','货币','工单状态','业务类型','工单类型','工单类型（售后）','工单类型(售后)','售后问题类型','故障类型','问题类型'}
 SAFE_ENUM={'审批通过','审批中','已审批','已批准','审核通过','已通过','未提交','待提交','待审批','撤回','驳回','已驳回','审批拒绝','审批不通过','已取消','取消','正常','有效','已生效','未生效','待生效','执行中','已完成','已签约','生效','履行中','已履行','未取消','未作废','作废','已作废','待指派','待分配','待处理','处理中','未审批','未完结','已关闭','已结案','已完工','CNY','人民币','人民币元','RMB','USD','EUR','售后','客户拜访','交机验机','Approved','approved'}
 FIELD_KEYS=('propertyname','apiKey','apikey','apiName','name')
 OPTION_KEYS=('options','selectitem','selectitems','picklistvalues','enumvalues','values')
@@ -27,6 +27,13 @@ OPTION_KEYS=('options','selectitem','selectitems','picklistvalues','enumvalues',
 
 def field_key(field):
     return next((field.get(k) for k in FIELD_KEYS if isinstance(field.get(k),str) and re.fullmatch('[A-Za-z_][A-Za-z0-9_]*',field[k])),None)
+
+
+def reference_metadata(value):
+    if isinstance(value,list):return [reference_metadata(v) for v in value]
+    if isinstance(value,str):return value if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*|[0-9]{1,40}',value) or value in ('客户','售前项目','销售线索') else '未知对象'
+    if isinstance(value,dict):return {k:reference_metadata(v) for k,v in value.items() if k in ('apiKey','name','label','entityApiKey','id','objectApiKey','objectLabel')}
+    return value if isinstance(value,(int,bool)) or value is None else '未知对象'
 
 
 def metadata_snapshot(payload,projection):
@@ -43,6 +50,8 @@ def metadata_snapshot(payload,projection):
         minimal={k:v for k,v in field.items() if k in (*FIELD_KEYS,'label','enabled','queryable','type','dataType') and isinstance(v,(str,bool,int))}
         for key,value in field.items():
             if key.replace('_','').casefold() in OPTION_KEYS and (field.get('label') in ENUM_LABELS or field_key(field) in ('caseStatus','entityType')):minimal[key]=value
+        for key in ('referenceTo','referTo','referencedObjects','referenceObjects','refObjects'):
+            if key in field:minimal[key]=reference_metadata(field[key])
         fields.append(minimal)
     return {'fields':fields}
 
@@ -114,8 +123,19 @@ def export_bundle(root,source_index=None):
                 elif label in ('工单描述','售后问题描述','问题描述','故障描述') or key=='caseDescription':
                     from crm_case_analytics import clean_text
                     item[key]=reference('问题文本',clean_text(value)) if isinstance(value,str) else None
+                elif label in ('来自','关联记录','关联对象','关联事项'):
+                    from types import SimpleNamespace
+                    from crm_activity import bindings
+                    def numeric(v):
+                        v=v.get('id') if isinstance(v,dict) else v
+                        return str(v) if isinstance(v,(str,int)) and re.fullmatch('[1-9][0-9]{0,39}',str(v)) else None
+                    definition=next((f for f in metadata['fields'] if field_key(f)==key),{})
+                    links=bindings(value,SimpleNamespace(numeric_id=numeric),definition)
+                    replaced=[{'id':reference(link['关联类型'],link['关联ID']),'name':'['+link['关联类型']+']'+reference('关联名称',link['关联名称']),'objectLabel':link['关联类型']} for link in links]
+                    item[key]=replaced if isinstance(value,list) else replaced[0] if replaced else {'name':'未解析来源'}
                 elif '客户' in label or key=='caseAccountId':item[key]=reference('客户',value)
-                elif any(v in label for v in ('处理人','服务人员','维修人员','业务员','销售员','销售人员','创建人','负责人','所有者')):item[key]=reference('员工',value)
+                elif any(v in label for v in ('处理人','服务人员','维修人员','业务员','销售员','销售人员','创建人','负责人','所有者','发布人')):item[key]=reference('员工',value)
+                elif label in ('售前项目','售前项目名称','关联售前项目'):item[key]=reference('售前项目',value)
                 elif label in ('机型','设备型号','机器型号'):item[key]=reference('机型',value)
                 elif '金额' in label or any(v in label for v in ('数量','台数')):
                     if value is None or isinstance(value,bool):item[key]=value
@@ -164,7 +184,7 @@ def run_bundle(bundle,question,page_size=20):
     from crm_dates import field_value
     sources=bundle['sources'];objects={}
     for source in sources:
-        if source['object'] not in ('order','serviceCase'):raise ValueError('不支持的回放对象')
+        if source['object'] not in ('order','serviceCase','activityrecord'):raise ValueError('不支持的回放对象')
         if source['object'] in objects:raise ValueError('发现多个同对象授权缓存，请用 --source-index 指定需要导出的缓存序号，避免混用')
         objects[source['object']]=source
     accounts={}
@@ -190,7 +210,7 @@ def run_bundle(bundle,question,page_size=20):
         selected.sort(key=lambda r:int(r['id']),reverse=True)
         return [{key:field_value(row,key) for key in fields} for row in selected[:min(limit,page_size)]]
     def get(path,params=None):
-        match=re.fullmatch('/rest/data/v2.0/xobjects/(order|serviceCase)/description',path)
+        match=re.fullmatch('/rest/data/v2.0/xobjects/(order|serviceCase|activityrecord)/description',path)
         if not match:raise ValueError('离线回放禁止访问未登记接口')
         return {'data':objects[match[1]]['metadata']}
     def caller(name,args):
@@ -233,7 +253,7 @@ def check_local(data_dir,question):
     except (OSError,ValueError,SyntaxError):pass
     return {'全年分月链路检查':check,'检查说明':'只验证全年范围、完整月份及扫描；审批币种等业务核实见业绩可确认字段','配置脚本标注版本':configured_version,'导出工具Python版本':platform.python_version(),'版本':json.loads(Path(__file__).with_name('version.json').read_text('utf-8'))['version'],
             '模式':result.get('mode'),'范围说明':result.get('scope'),'实际工具调用':calls,'期间':data.get('期间'),
-            '完整扫描':data.get('完整扫描'),'扫描订单数':data.get('扫描订单数'),'扫描工单数':data.get('扫描工单数'),'匹配工单数':data.get('匹配工单数'),'来源对象':data.get('来源对象'),'工单月份列表':data.get('月份列表',[]),'问题描述字段':data.get('问题资料',{}).get('描述字段'),'有描述工单数':data.get('问题资料',{}).get('有描述工单数'),
+            '完整扫描':data.get('完整扫描'),'扫描订单数':data.get('扫描订单数'),'扫描工单数':data.get('扫描工单数'),'匹配工单数':data.get('匹配工单数'),'来源对象':data.get('来源对象'),'工单月份列表':data.get('月份列表',[]),'问题描述字段':data.get('问题资料',{}).get('描述字段'),'有描述工单数':data.get('问题资料',{}).get('有描述工单数'),'扫描活动数':data.get('扫描活动数'),'匹配活动数':data.get('匹配活动数'),'未解析关联数':data.get('未解析客户或项目关联数'),'活动字段待确认':data.get('需要确认活动字段',False),
             '月度行数':len(data.get('月度业绩',[])),'返回月份':[r['月份'] for r in data.get('月度业绩',[])],
             '业绩可确认':data.get('业绩可确认'),'需要确认字段':bool(data.get('需要确认工单字段') or data.get('需要确认合同字段')),
             '日期校验失败':data.get('日期校验失败',False),'缓存记录数':data.get('缓存状态',{}).get('缓存记录数'),'缓存命中':data.get('缓存状态',{}).get('命中缓存'),'同步方式':data.get('缓存状态',{}).get('同步方式'),'缓存原因':data.get('缓存状态',{}).get('原因'),'阶段耗时':result.get('timings')}

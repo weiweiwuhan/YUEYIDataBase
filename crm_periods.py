@@ -45,11 +45,17 @@ def requested_months(question,payload=None,now=None):
         start,end=map(int,span.groups())
         if start>end:raise ValueError('月份范围跨年时请明确写出起止年份')
         return [f'{year:04d}-{month:02d}' for month in range(start,end+1)]
-    if explicit:return list(dict.fromkeys(f'{int(y):04d}-{int(m):02d}' for y,m in explicit))
     group=re.search(r'(?<!\d)((?:1[0-2]|0?[1-9])(?:[\s、,，/和及]+(?:1[0-2]|0?[1-9]))+)\s*(?:三|两|二|几个|[0-9]+)?个?月',question)
     if group:
         return list(dict.fromkeys(f'{year:04d}-{int(m):02d}' for m in re.findall(r'1[0-2]|0?[1-9]',group[1])))
-    return list(dict.fromkeys(f'{year:04d}-{int(m):02d}' for m in re.findall(r'(?<!\d)(1[0-2]|0?[1-9])月',question)))
+    if explicit:return list(dict.fromkeys(f'{int(y):04d}-{int(m):02d}' for y,m in explicit))
+    literal=list(dict.fromkeys(f'{year:04d}-{int(m):02d}' for m in re.findall(r'(?<!\d)(1[0-2]|0?[1-9])月',question)))
+    if literal:return literal
+    if years:
+        selected=range(min(map(int,years)),now.year+1) if re.search('以来|年来|年起|年至今',question) else sorted(map(int,years))
+        return [f'{y:04d}-{m:02d}' for y in selected for m in range(1,13)]
+    if re.search('今年|本年|年初至今',question):return [f'{now.year:04d}-{m:02d}' for m in range(1,13)]
+    return []
 
 
 def monthly_growth(rows,verified,now=None):

@@ -45,7 +45,7 @@ def matches(row, conditions):
 
 def read(directory,token,fields,modified,fetch,conditions,limit,progress=None,object_name='order',metadata=None):
     started=time.monotonic()
-    if object_name not in ('order','serviceCase'):raise ValueError('未开放的缓存对象')
+    if object_name not in ('order','serviceCase','activityrecord'):raise ValueError('未开放的缓存对象')
     fingerprint=hashlib.sha256(token.encode()).hexdigest()
     signature=hashlib.sha256(json.dumps(['exhaust-until-empty-v2',object_name,fields,modified]).encode()).hexdigest()
     run=os.environ.get('AOI_CRM_CACHE_RUN','')

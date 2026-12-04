@@ -26,7 +26,7 @@ class IntentTests(unittest.TestCase):
         self.assertEqual(tool,'analyze_service_cases');self.assertEqual(args['analysis_kind'],'problems');self.assertEqual(args['case_type'],'售后');self.assertEqual(args['month'],'2026-11')
     def test_month_parser(self):
         now=datetime(2026,12,3,tzinfo=timezone(timedelta(hours=8)))
-        for text,expected in [('9 10 11三个月',['2026-09','2026-10','2026-11']),('9、10、11月',['2026-09','2026-10','2026-11']),('2026年9到11月',['2026-09','2026-10','2026-11']),('上个月',['2026-11']),('2024年2025年2026三年每个月',[])]:
+        for text,expected in [('9 10 11三个月',['2026-09','2026-10','2026-11']),('9、10、11月',['2026-09','2026-10','2026-11']),('2026年9到11月',['2026-09','2026-10','2026-11']),('上个月',['2026-11']),('2024年2025年2026三年每个月',[f'{y}-{m:02d}' for y in (2024,2025,2026) for m in range(1,13)])]:
             self.assertEqual(requested_months(text,now=now),expected,text)
 
 class CachePolicyTests(unittest.TestCase):

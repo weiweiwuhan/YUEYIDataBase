@@ -3,9 +3,16 @@ import re
 
 
 def report(data,question):
+    if any(data.get(key) for key in ('需要确认工单字段','需要确认业务类型','需要确认客户','日期校验失败')):
+        return data.get('说明') or data.get('字段说明') or '查询条件尚未确认，本分项未取得可供统计的工单。'
     period=', '.join(data.get('月份列表',[])) or data.get('月份') or '未限定日期'
     lines=['查询月份：'+period+'；业务类型：'+', '.join(data.get('业务类型口径',[]))+'。',
            '匹配工单 '+str(data.get('匹配工单数',0))+' 条；'+('已完成扫描。' if data.get('完整扫描') else '扫描尚未完整，以下仅为已读取部分。')]
+    if data.get('问题分类筛选'):
+        lines.append('分类条件：CRM售后分类 = '+ '、'.join(data['问题分类筛选'])+'。')
+        lines.append('分类清单见下方折叠列表，已返回'+str(len(data.get('工单',[])))+'条；原文为空时标明未填写。'+('工具清单达到上限，未全部返回。' if data.get('工单列表截断') else ''))
+        if data.get('分类筛选可确认') is False:lines.append('部分工单的分类编码尚未解析，当前匹配数不能当作该分类的完整总量。')
+        return '\n\n'.join(lines)
     if re.search('客户',question) and re.search('最多|最高|排名|排行|哪个|哪些',question):
         ranking=data.get('客户售后排行',[])
         if ranking:

@@ -19,8 +19,10 @@ def clean_text(value):
     return re.sub(r'\s+',' ',html.unescape(re.sub(r'<[^>]+>',' ',value))).strip()
 
 
-def analyze(api,month=None,status='',employee='',time_basis='created',case_type='全部服务工单',customer_name='',progress=None,months=None,analysis_kind='cases'):
+def analyze(api,month=None,status='',employee='',time_basis='created',case_type='全部服务工单',customer_name='',progress=None,months=None,analysis_kind='cases',problem_categories=None,list_all=False):
     if analysis_kind not in ('cases','problems'):raise ValueError('未知工单分析方式')
+    problem_categories=problem_categories or []
+    if not isinstance(problem_categories,list) or len(problem_categories)>20 or any(not isinstance(c,str) or not 1<=len(c)<=100 for c in problem_categories):raise ValueError('问题分类筛选无效')
     selected_months=sorted(set(months or ([month] if month else [])))
     if len(selected_months)>36 or any(not isinstance(m,str) or not re.fullmatch(r'20\d{2}-(0[1-9]|1[0-2])',m) for m in selected_months):raise ValueError('工单月份列表须为YYYY-MM且最多36个月')
     if month and months:raise ValueError('不能同时指定单月与多月')
@@ -66,6 +68,7 @@ def analyze(api,month=None,status='',employee='',time_basis='created',case_type=
     for key,mapping in (('caseStatus',statuses),('entityType',types)):
         for option,value in definitions.get(core[key],{}).items():
             if option.replace('_','').casefold() in ('selectitem','selectitems','options','picklistvalues','enumvalues'):mapping.update(api.option_names(value))
+    if problem_categories and '售后分类' not in fields:return {'需要确认工单字段':True,'说明':'缺少CRM售后分类字段，不能用主题或描述中的词替代精确分类筛选'}
     if status=='处理超7天' and '开始处理时间' not in fields:
         return {'需要确认工单字段':True,'说明':'缺少开始处理时间，不能用创建时间代替处理超7天'}
     if (employee or time_basis=='completed') and '处理人' not in fields:
@@ -147,6 +150,11 @@ def analyze(api,month=None,status='',employee='',time_basis='created',case_type=
                 if employee or time_basis=='completed':continue
             if employee and not employee.isdigit() and handler_id and not handler_name:unresolved['无法按姓名核对员工']+=1
             if employee and employee not in (handler_id,display):continue
+            raw_categories=row.get(fields.get('售后分类'))
+            category_values=raw_categories if isinstance(raw_categories,list) else [raw_categories]
+            decoded_categories={api.enum_label(v,category_options) for v in category_values if v is not None and v!=''}
+            if problem_categories and any(value.isdigit() for value in decoded_categories):unresolved['未解析售后分类编码']+=1
+            if problem_categories and not decoded_categories.intersection(problem_categories):continue
             customer_id=api.numeric_id(row.get('caseAccountId'))
             if customer_id:
                 customer_counts[customer_id]+=1
@@ -179,7 +187,7 @@ def analyze(api,month=None,status='',employee='',time_basis='created',case_type=
         cursor=str(next_id)
     names=api.customer_names([cid for cid,_ in customer_counts.most_common(100)])
     for row in matched:row['客户名称']=names.get(row['客户ID']) or row.get('客户名称')
-    return {'缓存状态':cache_info,'来源对象':'serviceCase','月份':month,'月份列表':selected_months,'日期口径':('完成时间' if time_basis=='completed' else '创建时间')+'，北京时间；'+('所选月份为'+','.join(selected_months) if selected_months else '未限定日期'),
+    return {'缓存状态':cache_info,'来源对象':'serviceCase','月份':month,'月份列表':selected_months,'问题分类筛选':problem_categories,'分类筛选可确认':not unresolved['未解析售后分类编码'],'请求完整清单':list_all,'日期口径':('完成时间' if time_basis=='completed' else '创建时间')+'，北京时间；'+('所选月份为'+','.join(selected_months) if selected_months else '未限定日期'),
             '业务类型口径':type_labels,'状态筛选':status or '全部状态','员工筛选':employee,'完整扫描':complete,'扫描工单数':raw,'匹配工单数':match_count,'工单列表截断':match_count>len(matched),'状态分布（筛选前）':dict(counts),
             '超期口径可确认':not unresolved['缺少开始处理时间'],'员工口径可确认':not any(k in unresolved for k in ('多人处理字段口径需确认','无法按姓名核对员工')),'状态口径可确认':not any(k not in known_statuses for k in counts),'需核对项':dict(unresolved),'已识别字段':fields,'核心字段映射':core,
             '客户售后排行':[{'客户ID':cid,'客户':names.get(cid,cid),'工单数':count} for cid,count in customer_counts.most_common(100)],'客户排行截断':len(customer_counts)>100,'按月客户排行':[{'月份':m,'客户ID':cid,'客户':names.get(cid,cid),'工单数':n} for m,values in sorted(month_customers.items()) for cid,n in values.most_common(10)],
