@@ -60,7 +60,13 @@ def probe(api,customer_id,activity_id=None,activity_code=None):
                     for key,definition in definitions.items():
                         label=definition['label'];category='客户' if label in ('客户名称','客户','所属客户') else '售前项目' if label in ('售前项目','售前项目名称','关联售前项目') else None
                         value=field_value(row,key);links=bindings(value,api,{'referenceTo':[category]} if category else definition)
-                        checked.append({'字段':key,'标签':label,'值结构':shape(value),'已解析关联类型':sorted({link['关联类型'] for link in links}),'关联到输入客户':any(link['关联类型']=='客户' and link['关联ID']==customer_id for link in links)})
+                        compound_match=None
+                        if isinstance(value,dict):
+                            parts=[value[k] for k in value if isinstance(k,str) and k.endswith('_data') and k[:-5] in value]
+                            if len(parts)==1:compound_match=api.numeric_id(parts[0])==customer_id
+                        entry={'字段':key,'标签':label,'值结构':shape(value),'已解析关联类型':sorted({link['关联类型'] for link in links}),'关联到输入客户':any(link['关联类型']=='客户' and link['关联ID']==customer_id for link in links)}
+                        if compound_match is not None:entry['复合目标记录ID匹配输入客户']=compound_match
+                        checked.append(entry)
                 result['活动关联检查']={'关联字段已识别':True,'读取活动数':len(rows),'关联字段检查':checked}
         except (RuntimeError,ValueError) as exc:result['活动关联检查']={'接口成功':False,**failure(exc)}
     else:result['活动关联检查']='未指定活动ID；本次先检查客户名称读取链路'

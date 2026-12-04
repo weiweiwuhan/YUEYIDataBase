@@ -20,21 +20,36 @@ def field_key(field):
     return next((field[k] for k in ('propertyname','apiKey','apikey','apiName','name') if isinstance(field.get(k),str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',field[k])),None)
 
 
+class AccountSchemaError(ValueError):
+    """Only controlled schema descriptions, never account values."""
+    def __init__(self,message,candidates):
+        super().__init__(message);self.candidates=candidates
+
+
+def scalar_fields(definitions):
+    return [f for f in definitions if not field_key(f).endswith('_compound') and str(f.get('type',f.get('dataType',''))).casefold() not in ('compound','composite','compoundfield')]
+
+
 def name_field(payload):
     definitions=[f for f in fields(payload) if isinstance(f,dict) and field_key(f)]
     available=[f for f in definitions if f.get('enabled') is not False and f.get('queryable') is not False]
-    for labels in (('客户名称','客户全称'),('公司名称','企业名称')):
-        matches={field_key(f) for f in available if str(f.get('label','')).strip() in labels}
-        if len(matches)>1:raise ValueError('客户名称字段不唯一，需要核对元数据')
-        if matches:return next(iter(matches)),'元数据标签'
-    marked={field_key(f) for f in available if f.get('isNameField') is True or f.get('nameField') is True}
-    if len(marked)>1:raise ValueError('客户主名称字段不唯一，需要核对元数据')
-    if marked:return next(iter(marked)),'元数据主名称字段'
+    labels=('客户名称','客户全称','公司名称','企业名称','名称')
+    candidates=[{'字段':field_key(f),'标签':str(f.get('label','')),'类型':str(f.get('type',f.get('dataType','未提供'))),'可查询':f.get('queryable') is not False,'启用':f.get('enabled') is not False} for f in definitions if str(f.get('label','')).strip() in labels or field_key(f) in ('accountName','accountName_compound')]
+    # A repeated display label is common for a scalar field and its compound
+    # wrapper. Explicit primary-name metadata and the declared standard field
+    # must be considered before rejecting duplicate labels.
+    marked=scalar_fields([f for f in available if f.get('isNameField') is True or f.get('nameField') is True])
+    if len({field_key(f) for f in marked})>1:raise AccountSchemaError('客户主名称字段不唯一',candidates)
+    if marked:return field_key(marked[0]),'元数据主名称字段'
     if any(field_key(f)=='accountName' for f in available):return 'accountName','元数据标准字段'
-    generic={field_key(f) for f in available if str(f.get('label','')).strip()=='名称'}
-    if len(generic)>1:raise ValueError('客户名称字段不唯一，需要核对元数据')
+    for labels in (('客户名称','客户全称'),('公司名称','企业名称')):
+        matches={field_key(f) for f in scalar_fields(available) if str(f.get('label','')).strip() in labels}
+        if len(matches)>1:raise AccountSchemaError('客户名称字段不唯一',candidates)
+        if matches:return next(iter(matches)),'元数据标签'
+    generic={field_key(f) for f in scalar_fields(available) if str(f.get('label','')).strip()=='名称'}
+    if len(generic)>1:raise AccountSchemaError('客户名称字段不唯一',candidates)
     if generic:return next(iter(generic)),'元数据名称标签'
-    if any(field_key(f)=='accountName' for f in definitions):raise ValueError('客户名称字段不可查询')
+    if any(field_key(f)=='accountName' for f in definitions):raise AccountSchemaError('客户名称字段不可查询',candidates)
     # Compatibility with tenants that omit the standard name field in metadata.
     # A rejected query is reported, not silently turned into "no customer".
     return 'accountName','兼容标准字段，元数据未确认'
@@ -62,6 +77,7 @@ def failure(error):
     elif '过期' in message or '尚未授权' in message:result['错误类别']='本机授权无效或过期'
     elif 'Windows' in message:result['错误类别']='需要本机Windows授权环境'
     elif 'Timeout' in message or '超时' in message:result['错误类别']='接口超时'
+    if isinstance(error,AccountSchemaError):result.update(字段问题=message,候选名称字段=error.candidates)
     return result
 
 

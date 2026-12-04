@@ -21,6 +21,21 @@ class CustomerSchema(unittest.TestCase):
         names,status=lookup(api,['101'])
         self.assertEqual(names,{'101':'测试客户甲'});self.assertEqual(status['名称字段'],'legalName')
         self.assertEqual(api.query.call_args.args[1],('id','legalName'))
+    def test_scalar_standard_name_survives_duplicate_compound_labels(self):
+        api=self.api([{'id':'101','accountName':'测试客户甲'}],definitions=[
+            {'name':'accountName_compound','label':'客户名称','type':'compound'},
+            {'name':'accountName','label':'客户名称','type':'text'},
+            {'name':'alternate','label':'客户名称','type':'text'}])
+        names,status=lookup(api,['101'])
+        self.assertEqual(names,{'101':'测试客户甲'});self.assertEqual(status['名称字段'],'accountName')
+    def test_explicit_primary_name_precedes_ambiguous_labels(self):
+        metadata={'fields':[{'name':'first','label':'客户名称'},{'name':'primaryName','label':'客户名称','isNameField':True}]}
+        self.assertEqual(name_field(metadata)[0],'primaryName')
+    def test_unresolved_field_error_includes_safe_schema_candidates(self):
+        api=self.api(definitions=[{'name':'first','label':'客户名称'},{'name':'second','label':'客户名称'}])
+        _,status=lookup(api,['101'])
+        self.assertEqual(status['字段问题'],'客户名称字段不唯一')
+        self.assertEqual({f['字段'] for f in status['候选名称字段']},{'first','second'})
     def test_ambiguous_fields_do_not_issue_a_guessed_query(self):
         api=self.api(definitions=[{'name':'first','label':'客户名称'},{'name':'second','label':'客户名称'}])
         names,status=lookup(api,['101'])
@@ -73,6 +88,13 @@ class ActivityReferences(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec('mcp'),'optional MCP dependency')
 class ServerStatus(unittest.TestCase):
+    def test_customer_name_filter_uses_the_same_selected_primary_field(self):
+        import crm_service_mcp as api
+        metadata={'fields':[{'name':'name_compound','label':'客户名称'}, {'name':'legalName','label':'客户名称','isNameField':True}]}
+        with patch.object(api,'crm_get',return_value=metadata),patch.object(api,'query',return_value=[{'id':'101','legalName':{'value':'测试客户甲'}}]) as query:
+            self.assertEqual(api.resolve_customer('测试客户甲'),('101','测试客户甲',[]))
+        self.assertEqual(query.call_args.args[1],('id','legalName'))
+        self.assertEqual(query.call_args.args[2],["legalName = '测试客户甲'"])
     def test_account_failure_status_is_available_to_activity_results(self):
         import crm_service_mcp as api
         metadata={'data':{'fields':[{'name':'legalName','label':'客户名称'}]}}

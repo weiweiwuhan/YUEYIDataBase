@@ -92,6 +92,28 @@ class Activity(unittest.TestCase):
         from crm_activity import bindings
         self.assertEqual(bindings('[售前项目]项目甲',self.api),[])
         self.assertEqual(bindings({'name':'[售前项目]项目甲'},self.api),[])
+    def test_compound_origin_uses_record_data_and_explicit_target_mapping(self):
+        from crm_activity import bindings
+        value={'activityRecordFrom_data':101,'activityRecordFrom':1}
+        definition={'referenceTo':[{'id':1,'apiKey':'account','label':'客户'}]}
+        links=bindings(value,self.api,definition)
+        self.assertEqual(links[0]['关联ID'],'101');self.assertEqual(links[0]['关联类型'],'客户')
+        self.assertEqual(bindings(value,self.api),[])
+        self.assertEqual(bindings({'activityRecordFrom_data':None,'activityRecordFrom':1},self.api,definition),[])
+    def test_observed_duplicate_origin_labels_keep_verified_direct_customer(self):
+        definitions=self.api.crm_get.return_value['data']['fields']
+        definitions[:]=[f for f in definitions if f['name']!='origin']
+        definitions.extend([{'name':'activityRecordFrom_compound','label':'来自'},
+                            {'name':'activityRecordFrom','label':'来自'},
+                            {'name':'dbcRelation26','label':'客户名称'}])
+        row={**self.row('9',None),'activityRecordFrom_compound':{'activityRecordFrom_data':101,'activityRecordFrom':1},'activityRecordFrom':1,'dbcRelation26':101}
+        self.api.query=Mock(side_effect=[[row],[]]);self.api.customer_names=Mock(return_value={'101':'测试客户甲'})
+        from crm_activity import analyze
+        data=analyze(self.api,months=['2026-11'])
+        self.assertEqual(data['匹配活动数'],1)
+        self.assertEqual(data['活动记录'][0]['关联对象'],[{'关联类型':'客户','关联ID':'101','关联名称':'测试客户甲','名称已解析':True}])
+        projection=self.api.query.call_args_list[0].args[1]
+        self.assertIn('dbcRelation26',projection);self.assertIn('activityRecordFrom_compound',projection)
     def test_mixed_metadata_and_conflicting_labels_are_not_guessed(self):
         from crm_activity import bindings
         self.assertEqual(bindings('100',self.api,{'referenceTo':['account','unknownCustom']}),[])

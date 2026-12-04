@@ -34,6 +34,14 @@ def bindings(value,api,definition=None):
     if isinstance(value,list):
         return [entry for child in value for entry in bindings(child,api,definition)]
     if isinstance(value,dict):
+        # Observed CRM compound layout: <field>_data is the target record,
+        # <field> is the object discriminator. The latter is never a record ID.
+        pairs=[key[:-5] for key in value if isinstance(key,str) and key.endswith('_data') and key[:-5] in value]
+        if len(pairs)==1:
+            stem=pairs[0]
+            existing=api.numeric_id(value.get('id'));actual=api.numeric_id(value[stem+'_data'])
+            if existing and actual and existing!=actual:return []
+            value={**value,'id':value[stem+'_data'],'entityType':value[stem]}
         nested=value.get('value') if isinstance(value.get('value'),dict) else value.get('record') if isinstance(value.get('record'),dict) else {}
         target={**nested,**{k:v for k,v in value.items() if k not in ('value','record')}}
         label=str(target.get('name') or target.get('label') or target.get('displayName') or (target.get('value') if isinstance(target.get('value'),str) and not target['value'].isdigit() else '') or '')
@@ -78,7 +86,11 @@ def analyze(api,months=None,period='',customer_name='',project_name='',progress=
     fields={}
     for display,names in aliases.items():
         for label in names:
-            if len(labels.get(label,set()))==1:fields[display]=next(iter(labels[label]));break
+            matches=labels.get(label,set())
+            if len(matches)>1:
+                preferred={key for key in matches if key.endswith('_compound')} if display=='来自' else {key for key in matches if not key.endswith('_compound')}
+                if len(preferred)==1:matches=preferred
+            if len(matches)==1:fields[display]=next(iter(matches));break
     if 'createdAt' in definitions:fields['创建时间']='createdAt'
     if not all(k in fields for k in ('内容','创建时间')) or not any(k in fields for k in ('来自','客户','售前项目')):
         return {'需要确认活动字段':True,'说明':'活动正文、创建时间或客户/售前项目关联字段尚未唯一识别；未执行猜测查询','已识别字段':fields,'可用字段标签':list(labels)}

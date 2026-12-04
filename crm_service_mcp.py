@@ -21,7 +21,7 @@ import requests
 from mcp.server.fastmcp import FastMCP, Context
 from mcp.types import ToolAnnotations
 
-MCP_SCRIPT_VERSION = "1.22.2"
+MCP_SCRIPT_VERSION = "1.22.3"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8765
 CALLBACK_PATH = "/oauth/callback"
@@ -490,17 +490,20 @@ def resolve_customer(customer_name):
     name = customer_name.strip()
     if not 1 <= len(name) <= 100 or not all(c.isalnum() or c in " .-·()（）&" for c in name):
         raise ValueError("请输入客户名称或名称开头，使用文字、数字和常见名称分隔符。")
-    fields = ("id", "accountName")
-    rows = query("account", fields, [f"accountName = '{name}'"], limit=10)
+    from crm_accounts import schema,text
+    from crm_dates import field_value
+    key,_=schema(sys.modules[__name__])
+    fields = ("id", key)
+    rows = query("account", fields, [f"{key} = '{name}'"], limit=10)
     if len(rows) == 1:
         account_id = numeric_id(rows[0].get("id"))
         if not account_id:
             raise RuntimeError("客户记录没有返回有效的内部 ID。")
-        return account_id, str(rows[0].get("accountName") or name), []
+        return account_id, text(field_value(rows[0],key)) or name, []
     if not rows:
-        rows = query("account", fields, [f"accountName like '{name}%'"], limit=10)
+        rows = query("account", fields, [f"{key} like '{name}%'"], limit=10)
     choices = [
-        {"客户名称": row.get("accountName"), "客户ID": numeric_id(row.get("id"))}
+        {"客户名称": text(field_value(row,key)), "客户ID": numeric_id(field_value(row,'id'))}
         for row in rows
     ]
     return None, name, choices

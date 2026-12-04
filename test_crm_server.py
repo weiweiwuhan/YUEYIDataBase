@@ -43,7 +43,7 @@ class BundledServerTests(unittest.TestCase):
 
     def test_import_does_not_load_windows_token(self):
         # Credentials are only accessed on an actual CRM request, never on import.
-        with patch.object(self.server,'credential_store') as store,patch.object(self.server,'query',return_value=[{'id':'1','accountName':'客户甲'}]):
+        with patch.object(self.server,'credential_store') as store,patch.object(self.server,'crm_get',return_value={'fields':[{'name':'accountName','label':'客户名称'}]}),patch.object(self.server,'query',return_value=[{'id':'1','accountName':'客户甲'}]):
             self.assertEqual(self.server.resolve_customer('客户甲')[0],'1')
             store.assert_not_called()
 
