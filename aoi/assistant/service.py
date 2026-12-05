@@ -73,6 +73,12 @@ class AssistantService:
             docs,fingerprint,counts=self._sources()
             if fingerprint!=self.sync_hash or not self.rag.status().get('documents') and docs:
                 self.rag.rebuild(docs);self._write(self.sync_file,{'hash':fingerprint});self.sync_hash=fingerprint
+    def retrieval_test(self,payload):
+        self.ensure_current()
+        return self.rag.retrieval_test(payload.get('question'),payload.get('top_k',5))
+    def evaluate_retrieval(self,payload):
+        self.ensure_current()
+        return self.rag.evaluate_retrieval(payload.get('cases'),payload.get('top_k',5))
     def chat(self,user,question,conversation_id=None,emit=None):
         question=self.rag.validate_chat_request(user,question,conversation_id)
         self.ensure_current()

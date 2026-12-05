@@ -1,0 +1,304 @@
+{
+  "queried_at": "2026-12-05T11:06:03+08:00",
+  "method": "GitHub公开仓库关键词检索、REST元数据/默认分支提交/最新正式发布，以及固定提交的README、文档和部分源码；未对这些项目执行性能或安全审计。",
+  "repositories": [
+    {
+      "repository": "paperless-ngx/paperless-ngx",
+      "url": "https://github.com/paperless-ngx/paperless-ngx",
+      "archived": false,
+      "stars": 48968,
+      "license_spdx": "GPL-3.0",
+      "default_branch": "dev",
+      "pushed_at": "2026-12-05T00:31:21Z",
+      "latest_default_commit": {
+        "sha": "1d0211b162172fa991bd8f9f8d64c138c4dc1d03",
+        "date": "2026-12-03T22:19:15Z",
+        "url": "https://github.com/paperless-ngx/paperless-ngx/commit/1d0211b162172fa991bd8f9f8d64c138c4dc1d03"
+      },
+      "latest_release": {
+        "tag": "v3.5.1",
+        "published_at": "2026-11-18T05:22:01Z",
+        "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.5.1"
+      }
+    },
+    {
+      "repository": "voxel51/fiftyone",
+      "url": "https://github.com/voxel51/fiftyone",
+      "archived": false,
+      "stars": 11372,
+      "license_spdx": "Apache-2.0",
+      "default_branch": "main",
+      "pushed_at": "2026-12-04T03:17:28Z",
+      "latest_default_commit": {
+        "sha": "8d0576c71773f6a3e07011a068d138dde17154f0",
+        "date": "2026-12-02T00:29:33Z",
+        "url": "https://github.com/voxel51/fiftyone/commit/8d0576c71773f6a3e07011a068d138dde17154f0"
+      },
+      "latest_release": {
+        "tag": "v1.22.1",
+        "published_at": "2026-09-29T23:31:11Z",
+        "url": "https://github.com/voxel51/fiftyone/releases/tag/v1.22.1"
+      }
+    },
+    {
+      "repository": "cvat-ai/cvat",
+      "url": "https://github.com/cvat-ai/cvat",
+      "archived": false,
+      "stars": 17258,
+      "license_spdx": "MIT",
+      "default_branch": "develop",
+      "pushed_at": "2026-12-04T17:43:51Z",
+      "latest_default_commit": {
+        "sha": "100aa1c9dfb514dae5efb145f4a4704736402b87",
+        "date": "2026-12-04T17:41:25Z",
+        "url": "https://github.com/cvat-ai/cvat/commit/100aa1c9dfb514dae5efb145f4a4704736402b87"
+      },
+      "latest_release": {
+        "tag": "v2.84.0",
+        "published_at": "2026-11-24T16:37:02Z",
+        "url": "https://github.com/cvat-ai/cvat/releases/tag/v2.84.0"
+      }
+    },
+    {
+      "repository": "HumanSignal/label-studio",
+      "url": "https://github.com/HumanSignal/label-studio",
+      "archived": false,
+      "stars": 28817,
+      "license_spdx": "Apache-2.0",
+      "default_branch": "develop",
+      "pushed_at": "2026-12-04T18:04:55Z",
+      "latest_default_commit": {
+        "sha": "5e72e86e14c53086ca549f3a6b5489c5e504090d",
+        "date": "2026-12-04T18:04:52Z",
+        "url": "https://github.com/HumanSignal/label-studio/commit/5e72e86e14c53086ca549f3a6b5489c5e504090d"
+      },
+      "latest_release": {
+        "tag": "1.23.2",
+        "published_at": "2026-09-29T14:47:15Z",
+        "url": "https://github.com/HumanSignal/label-studio/releases/tag/1.23.2"
+      }
+    },
+    {
+      "repository": "langgenius/dify",
+      "url": "https://github.com/langgenius/dify",
+      "archived": false,
+      "stars": 162431,
+      "license_spdx": "NOASSERTION",
+      "default_branch": "main",
+      "pushed_at": "2026-12-04T23:43:18Z",
+      "latest_default_commit": {
+        "sha": "552817f54cfae1fff62b582b6605ae96f0a465dc",
+        "date": "2026-12-04T23:34:31Z",
+        "url": "https://github.com/langgenius/dify/commit/552817f54cfae1fff62b582b6605ae96f0a465dc"
+      },
+      "latest_release": {
+        "tag": "1.20.0",
+        "published_at": "2026-11-18T09:55:28Z",
+        "url": "https://github.com/langgenius/dify/releases/tag/1.20.0"
+      }
+    },
+    {
+      "repository": "infiniflow/ragflow",
+      "url": "https://github.com/infiniflow/ragflow",
+      "archived": false,
+      "stars": 95176,
+      "license_spdx": "Apache-2.0",
+      "default_branch": "main",
+      "pushed_at": "2026-12-04T15:32:39Z",
+      "latest_default_commit": {
+        "sha": "89a42372675afd022de94a415e941e7bbe1200f2",
+        "date": "2026-12-04T15:32:39Z",
+        "url": "https://github.com/infiniflow/ragflow/commit/89a42372675afd022de94a415e941e7bbe1200f2"
+      },
+      "latest_release": {
+        "tag": "v1.0.0",
+        "published_at": "2026-11-06T12:31:31Z",
+        "url": "https://github.com/infiniflow/ragflow/releases/tag/v1.0.0"
+      }
+    },
+    {
+      "repository": "HKUDS/LightRAG",
+      "url": "https://github.com/HKUDS/LightRAG",
+      "archived": false,
+      "stars": 41028,
+      "license_spdx": "MIT",
+      "default_branch": "main",
+      "pushed_at": "2026-12-04T18:58:22Z",
+      "latest_default_commit": {
+        "sha": "6f0807b6d22d377e77f0b85bd5996a7031b60253",
+        "date": "2026-12-04T18:58:21Z",
+        "url": "https://github.com/HKUDS/LightRAG/commit/6f0807b6d22d377e77f0b85bd5996a7031b60253"
+      },
+      "latest_release": {
+        "tag": "v1.5.8",
+        "published_at": "2026-11-23T22:42:30Z",
+        "url": "https://github.com/HKUDS/LightRAG/releases/tag/v1.5.8"
+      }
+    }
+  ],
+  "targeted_searches": [
+    {
+      "query": "paperless-ngx in:name archived:false",
+      "url": "https://api.github.com/search/repositories?q=paperless-ngx+in%3Aname+archived%3Afalse&sort=stars&per_page=3",
+      "results": [
+        {
+          "full_name": "paperless-ngx/paperless-ngx",
+          "html_url": "https://github.com/paperless-ngx/paperless-ngx",
+          "stars": 48968
+        },
+        {
+          "full_name": "gmag11/Paperless_ngx_uploader",
+          "html_url": "https://github.com/gmag11/Paperless_ngx_uploader",
+          "stars": 165
+        },
+        {
+          "full_name": "jgillula/paperless-ngx-postprocessor",
+          "html_url": "https://github.com/jgillula/paperless-ngx-postprocessor",
+          "stars": 163
+        }
+      ]
+    },
+    {
+      "query": "fiftyone in:name language:Python archived:false",
+      "url": "https://api.github.com/search/repositories?q=fiftyone+in%3Aname+language%3APython+archived%3Afalse&sort=stars&per_page=3",
+      "results": [
+        {
+          "full_name": "voxel51/fiftyone-docs-search",
+          "html_url": "https://github.com/voxel51/fiftyone-docs-search",
+          "stars": 376
+        },
+        {
+          "full_name": "voxel51/fiftyone-examples",
+          "html_url": "https://github.com/voxel51/fiftyone-examples",
+          "stars": 233
+        },
+        {
+          "full_name": "voxel51/fiftyone-brain",
+          "html_url": "https://github.com/voxel51/fiftyone-brain",
+          "stars": 167
+        }
+      ]
+    },
+    {
+      "query": "ragflow in:name archived:false",
+      "url": "https://api.github.com/search/repositories?q=ragflow+in%3Aname+archived%3Afalse&sort=stars&per_page=3",
+      "results": [
+        {
+          "full_name": "infiniflow/ragflow",
+          "html_url": "https://github.com/infiniflow/ragflow",
+          "stars": 95176
+        },
+        {
+          "full_name": "zstar1003/ragflow-plus",
+          "html_url": "https://github.com/zstar1003/ragflow-plus",
+          "stars": 1476
+        },
+        {
+          "full_name": "Samge0/ragflow-upload",
+          "html_url": "https://github.com/Samge0/ragflow-upload",
+          "stars": 534
+        }
+      ]
+    },
+    {
+      "query": "dify in:name archived:false",
+      "url": "https://api.github.com/search/repositories?q=dify+in%3Aname+archived%3Afalse&sort=stars&per_page=3",
+      "results": [
+        {
+          "full_name": "langgenius/dify",
+          "html_url": "https://github.com/langgenius/dify",
+          "stars": 162431
+        },
+        {
+          "full_name": "svcvit/Awesome-Dify-Workflow",
+          "html_url": "https://github.com/svcvit/Awesome-Dify-Workflow",
+          "stars": 10807
+        },
+        {
+          "full_name": "wwwzhouhui/dify-for-dsl",
+          "html_url": "https://github.com/wwwzhouhui/dify-for-dsl",
+          "stars": 3887
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "repository": "paperless-ngx/paperless-ngx",
+      "path": "docs/administration.md",
+      "commit": "1d0211b162172fa991bd8f9f8d64c138c4dc1d03",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/blob/1d0211b162172fa991bd8f9f8d64c138c4dc1d03/docs/administration.md",
+      "bytes": 28740
+    },
+    {
+      "repository": "paperless-ngx/paperless-ngx",
+      "path": "src/documents/management/commands/document_sanity_checker.py",
+      "commit": "1d0211b162172fa991bd8f9f8d64c138c4dc1d03",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/blob/1d0211b162172fa991bd8f9f8d64c138c4dc1d03/src/documents/management/commands/document_sanity_checker.py",
+      "bytes": 3871
+    },
+    {
+      "repository": "paperless-ngx/paperless-ngx",
+      "path": "src/documents/management/commands/document_exporter.py",
+      "commit": "1d0211b162172fa991bd8f9f8d64c138c4dc1d03",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/blob/1d0211b162172fa991bd8f9f8d64c138c4dc1d03/src/documents/management/commands/document_exporter.py",
+      "bytes": 26728
+    },
+    {
+      "repository": "cvat-ai/cvat",
+      "path": "README.md",
+      "commit": "100aa1c9dfb514dae5efb145f4a4704736402b87",
+      "url": "https://github.com/cvat-ai/cvat/blob/100aa1c9dfb514dae5efb145f4a4704736402b87/README.md",
+      "bytes": 14214
+    },
+    {
+      "repository": "langgenius/dify",
+      "path": "LICENSE",
+      "commit": "552817f54cfae1fff62b582b6605ae96f0a465dc",
+      "url": "https://github.com/langgenius/dify/blob/552817f54cfae1fff62b582b6605ae96f0a465dc/LICENSE",
+      "bytes": 1801
+    },
+    {
+      "repository": "infiniflow/ragflow",
+      "path": "README.md",
+      "commit": "89a42372675afd022de94a415e941e7bbe1200f2",
+      "url": "https://github.com/infiniflow/ragflow/blob/89a42372675afd022de94a415e941e7bbe1200f2/README.md",
+      "bytes": 17600
+    },
+    {
+      "repository": "HKUDS/LightRAG",
+      "path": "README.md",
+      "commit": "6f0807b6d22d377e77f0b85bd5996a7031b60253",
+      "url": "https://github.com/HKUDS/LightRAG/blob/6f0807b6d22d377e77f0b85bd5996a7031b60253/README.md",
+      "bytes": 60364
+    },
+    {
+      "repository": "langgenius/dify",
+      "path": "api/controllers/console/datasets/hit_testing.py",
+      "commit": "552817f54cfae1fff62b582b6605ae96f0a465dc",
+      "url": "https://github.com/langgenius/dify/blob/552817f54cfae1fff62b582b6605ae96f0a465dc/api/controllers/console/datasets/hit_testing.py",
+      "bytes": 5477
+    },
+    {
+      "repository": "langgenius/dify",
+      "path": "api/tests/unit_tests/controllers/console/datasets/test_hit_testing.py",
+      "commit": "552817f54cfae1fff62b582b6605ae96f0a465dc",
+      "url": "https://github.com/langgenius/dify/blob/552817f54cfae1fff62b582b6605ae96f0a465dc/api/tests/unit_tests/controllers/console/datasets/test_hit_testing.py",
+      "bytes": 17700
+    },
+    {
+      "repository": "infiniflow/ragflow",
+      "path": "docs/guides/dataset/retrieval_testing.md",
+      "commit": "89a42372675afd022de94a415e941e7bbe1200f2",
+      "url": "https://github.com/infiniflow/ragflow/blob/89a42372675afd022de94a415e941e7bbe1200f2/docs/guides/dataset/retrieval_testing.md",
+      "bytes": 6626
+    },
+    {
+      "repository": "voxel51/fiftyone",
+      "path": "docs/source/workflows/evaluation.rst",
+      "commit": "8d0576c71773f6a3e07011a068d138dde17154f0",
+      "url": "https://github.com/voxel51/fiftyone/blob/8d0576c71773f6a3e07011a068d138dde17154f0/docs/source/workflows/evaluation.rst",
+      "bytes": 1067
+    }
+  ]
+}

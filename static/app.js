@@ -1,7 +1,7 @@
 'use strict';
 let S, page='home', table='projects', editing=null, selectedNode=null;
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pages={home:['◈','资料库总览'],records:['▤','数据录入'],search:['⌕','资料检索'],graph:['◇','知识关联'],guide:['✦','AI智能问答助手'],crm:['⌕','CRM资料检索'],presales:['▥','售前方案记录'],modeltests:['▧','软件测试记录'],offline:['◉','大模型离线测试'],technical:['▣','操作规范与技术经验'],privateknowledge:['▣','私人知识备份']};
+const pages={home:['◈','资料库总览'],records:['▤','数据录入'],search:['⌕','资料检索'],graph:['◇','知识关联'],guide:['✦','AI智能问答助手'],crm:['⌕','CRM资料检索'],presales:['▥','售前方案记录'],modeltests:['▧','软件测试记录'],offline:['◉','大模型离线测试'],technical:['▣','操作规范与技术经验'],privateknowledge:['▣','私人知识备份'],maintenance:['⚙','系统维护']};
 const color=g=>g==='主表'?'blue':g==='关系'?'purple':g==='扩展'?'gray':'';
 function toast(s){$('#toast').textContent=s;$('#toast').style.display='block';setTimeout(()=>$('#toast').style.display='none',5000)}
 const editRevisions=new Map();
@@ -10,8 +10,8 @@ async function request(url,data){if(url==='/api/save'&&data?.id&&!('expected_upd
 async function refresh(){S=await request('/api/state');$('#engine').textContent=S.engine+' · '+S.schema.length+' 张表已就绪';const releaseNode=document.querySelector('#release-info');if(!S.release&&releaseNode)releaseNode.textContent='前端 1.15.0 · 后端未提供版本，请重启最新 app.py';if(S.release){const v=releaseNode;if(v)v.textContent='版本 '+S.release.version+' · 更新 '+new Date(S.release.updated_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}render()}
 function go(p){page=p;render()}
 function title(en,zh,desc,action=''){return `<div class="titlebar"><div><div class="eyebrow">${en}</div><h1>${zh}</h1><p>${desc}</p></div>${action}</div>`}
-function renderNavigation(){ $('#nav').innerHTML=Object.entries(pages).filter(([k])=>!['privateknowledge','crm'].includes(k)||S.auth?.role==='admin').map(([k,[i,n]])=>`<button data-page="${k}" class="${page===k?'active':''}"><b>${i}</b>${n}</button>`).join('');$('#nav').querySelectorAll('button').forEach(b=>b.onclick=()=>go(b.dataset.page));}
-function render(){renderNavigation();$('#crumb').textContent=pages[page][1];({home,records,search,catalog:catalogPage,graph,sql,imports,guide:()=>assistantPage(),modeltests,presales:presalesPage,privateknowledge:privateKnowledgePage,crm:crmPage,technical:technicalExperiences,offline:()=>{if(typeof offlineTesting==='function')offlineTesting();else $('#content').innerHTML=title('OFFLINE','离线测试模块未加载','请重启服务并刷新页面，确认已更新全部文件。')}}[page])() }
+function renderNavigation(){ $('#nav').innerHTML=Object.entries(pages).filter(([k])=>!['privateknowledge','crm','maintenance'].includes(k)||S.auth?.role==='admin').map(([k,[i,n]])=>`<button data-page="${k}" class="${page===k?'active':''}"><b>${i}</b>${n}</button>`).join('');$('#nav').querySelectorAll('button').forEach(b=>b.onclick=()=>go(b.dataset.page));}
+function render(){renderNavigation();$('#crumb').textContent=pages[page][1];({home,records,search,catalog:catalogPage,graph,sql,imports,guide:()=>assistantPage(),modeltests,presales:presalesPage,privateknowledge:privateKnowledgePage,maintenance:maintenancePage,crm:crmPage,technical:technicalExperiences,offline:()=>{if(typeof offlineTesting==='function')offlineTesting();else $('#content').innerHTML=title('OFFLINE','离线测试模块未加载','请重启服务并刷新页面，确认已更新全部文件。')}}[page])() }
 function label(t,id){const r=S.data[t]?.find(r=>r.id==id);if(!r)return id??'—';if(t==='images'){const a=S.data.assets.find(x=>x.id===r.asset_id);return `${id} · ${a?.file_name||'图片'}`}return `${id} · ${r.name||r.file_name||r.code||r.vector_key||t}${t==='engineering_projects'?' · '+(r.engineering_version||'未填版本'):''}`}
 function display(t,f,v){if(v===null||v===undefined||v==='')return '<span class="muted">—</span>';return esc(f.ref?label(f.ref,v):v)}
 function dashboardStats(){const engineers=S.data.engineering_projects,known=engineers.filter(e=>e.image_count!==null&&e.image_count!==undefined);const assigned=new Set(S.data.image_defects.map(d=>d.image_id));return {projects:S.data.projects.length,engineering:engineers.length,total:known.reduce((sum,e)=>sum+Number(e.image_count),0),unknown:engineers.length-known.length,uploaded:S.data.images.length,unbound:S.data.images.filter(i=>!assigned.has(i.id)).length,openSales:S.data.after_sales.filter(r=>r.status!=='已解决').length}}
@@ -266,14 +266,14 @@ async function assistantPage(){
  if(owner!==assistantUI.owner){assistantUI.owner=owner;assistantUI.activeId=null;assistantUI.messages=[];assistantUI.history=[];assistantUI.status=null;assistantUI.draft=''}
  assistantUI.messages=assistantUI.messages.filter(item=>!item.pending);assistantUI.busy=false;assistantUI.loading=false;assistantUI.error='';const initialView=++assistantUI.view,initialConversation=assistantUI.activeId;
  if(!S.auth){$('#content').innerHTML=title('AI ASSISTANT','AI智能问答助手','根据售后经验、操作规范与技术经验查找处理办法。')+'<section class="panel"><h2>登录后使用智能问答</h2><p>登录账号可提问、查看自己的对话并反馈回答效果。管理员可以更新问答知识库。</p></section>';return}
- $('#content').innerHTML=title('AI ASSISTANT','AI智能问答助手','检索售后经验、操作规范与技术经验，回答附参考来源。')+`<div id="assistant-root"><div class="assistant-tools"><details class="assistant-status-details"><summary><strong>知识库状态</strong><span id="assistant-status-summary">正在读取…</span></summary><section id="assistant-status" class="assistant-status" aria-live="polite">正在读取知识库状态…</section></details>${assistantIsAdmin()?'<details class="panel assistant-management"><summary><strong>知识库管理</strong><span>导入与更新</span></summary><p>已解决且有处理方案或经验的售后记录、操作规范与技术经验会自动进入本地知识库。也可以直接导入已有的问答 CSV 或 Excel，不需要绑定项目和产品。</p><div class="toolbar"><label class="assistant-file-label">选择知识库文件<input id="assistant-knowledge-file" type="file" accept=".csv,.xlsx"></label><button id="assistant-knowledge-import" class="primary">导入问答知识</button><button id="assistant-rebuild">更新知识索引</button></div><p class="subtle">支持 CSV、XLSX，单文件最多 5 MB。可使用“问题类型 / 问题描述 / 解决方案”表头。模型连接由服务器配置。</p><p id="assistant-management-message" role="status"></p></details>':''}</div><div class="assistant-workspace"><div class="assistant-sidebar" role="region" aria-label="对话列表"><button id="assistant-new" class="primary">＋ 新建对话</button><h2>我的对话</h2><div id="assistant-history" aria-label="历史对话"></div></div><section class="assistant-chat" aria-label="智能问答"><div id="assistant-messages" class="assistant-messages" aria-live="polite"></div><form id="assistant-form" class="assistant-composer"><label for="assistant-question">描述你遇到的问题</label><textarea id="assistant-question" maxlength="4000" rows="2" placeholder="例如：检测圆环时出现漏检，应从哪些位置排查？"></textarea><div class="assistant-compose-footer"><span class="subtle">Enter 发送 · Shift + Enter 换行；回答请结合现场确认。</span><div><button type="button" id="assistant-stop" hidden>停止回答</button> <button type="submit" id="assistant-send" class="primary">发送</button></div></div><p id="assistant-error" class="assistant-error" role="alert"></p></form></section></div></div>`;
+ $('#content').innerHTML=title('AI ASSISTANT','AI智能问答助手','检索售后经验、操作规范与技术经验，回答附参考来源。')+`<div id="assistant-root"><div class="assistant-tools"><details class="assistant-status-details"><summary><strong>知识库状态</strong><span id="assistant-status-summary">正在读取…</span></summary><section id="assistant-status" class="assistant-status" aria-live="polite">正在读取知识库状态…</section></details>${assistantIsAdmin()?'<details class="panel assistant-management"><summary><strong>知识库管理</strong><span>导入与更新</span></summary><p>已解决且有处理方案或经验的售后记录、操作规范与技术经验会自动进入本地知识库。也可以直接导入已有的问答 CSV 或 Excel，不需要绑定项目和产品。</p><div class="toolbar"><label class="assistant-file-label">选择知识库文件<input id="assistant-knowledge-file" type="file" accept=".csv,.xlsx"></label><button id="assistant-knowledge-import" class="primary">导入问答知识</button><button id="assistant-rebuild">更新知识索引</button><button id="assistant-retrieval-test">检索诊断与评测</button></div><p class="subtle">支持 CSV、XLSX，单文件最多 5 MB。可使用“问题类型 / 问题描述 / 解决方案”表头。模型连接由服务器配置。</p><p id="assistant-management-message" role="status"></p></details>':''}</div><div class="assistant-workspace"><div class="assistant-sidebar" role="region" aria-label="对话列表"><button id="assistant-new" class="primary">＋ 新建对话</button><h2>我的对话</h2><div id="assistant-history" aria-label="历史对话"></div></div><section class="assistant-chat" aria-label="智能问答"><div id="assistant-messages" class="assistant-messages" aria-live="polite"></div><form id="assistant-form" class="assistant-composer"><label for="assistant-question">描述你遇到的问题</label><textarea id="assistant-question" maxlength="4000" rows="2" placeholder="例如：检测圆环时出现漏检，应从哪些位置排查？"></textarea><div class="assistant-compose-footer"><span class="subtle">Enter 发送 · Shift + Enter 换行；回答请结合现场确认。</span><div><button type="button" id="assistant-stop" hidden>停止回答</button> <button type="submit" id="assistant-send" class="primary">发送</button></div></div><p id="assistant-error" class="assistant-error" role="alert"></p></form></section></div></div>`;
  $('#assistant-new').onclick=assistantNewConversation;
  $('#assistant-form').onsubmit=assistantSend;
  $('#assistant-stop').onclick=()=>assistantUI.controller?.abort();
  $('#assistant-question').value=assistantUI.draft;
  $('#assistant-question').oninput=e=>{assistantUI.draft=e.target.value};
  $('#assistant-question').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#assistant-form').requestSubmit()}};
- if(assistantIsAdmin()){$('#assistant-knowledge-import').onclick=assistantImportKnowledge;$('#assistant-rebuild').onclick=assistantRebuild}
+ if(assistantIsAdmin()){$('#assistant-knowledge-import').onclick=assistantImportKnowledge;$('#assistant-rebuild').onclick=assistantRebuild;$('#assistant-retrieval-test').onclick=retrievalEvaluationDialog}
  assistantRenderMessages();assistantRenderHistory();
  const outcomes=await Promise.allSettled([request('/api/assistant/status'),request('/api/assistant/history')]);
  if(!assistantCurrent(epoch))return;
@@ -384,6 +384,45 @@ function afterSalesImportDialog(){
  d.querySelector('[data-template]').onclick=()=>download('售后经验导入模板.csv','\uFEFFproject_id,product_id,name,symptom,cause,resolution,experience,status,remark\r\n','text/csv;charset=utf-8');
  preview.onclick=async()=>{if(busy)return;let file;try{file=assistantValidateImport(form.elements.source_file.files[0])}catch(error){message.textContent=error.message;return}const params=afterSalesImportParams(form),version=++revision;prepared=null;setBusy(true);message.textContent='正在检查文件、绑定关系和重复记录…';output.innerHTML='';try{const value=await assistantPostFile('/api/after-sales/import-preview',file,params);if(closed||revision!==version)return;output.innerHTML=afterSalesImportPreview(value);if(!(value.errors||[]).length&&Number(value.valid_count)>0){prepared={file,params};message.textContent='预览通过。确认后将写入售后经验并更新知识库。'}else message.textContent=(value.errors||[]).length?'预览发现错误，尚未写入任何数据。':'没有可导入的新记录。'}catch(error){if(!closed&&revision===version)message.textContent=error.message}finally{if(!closed&&revision===version)setBusy(false)}};
  form.onsubmit=async event=>{event.preventDefault();if(busy||!prepared)return;const plan=prepared;setBusy(true);message.textContent='正在导入，请勿重复提交…';try{const value=await assistantPostFile('/api/after-sales/import',plan.file,plan.params);prepared=null;if(!closed)d.close();await refresh();toast(`已导入 ${value.imported??0} 条售后经验，跳过重复 ${value.duplicates??0} 条${value.index_updated?'，知识索引已更新':''}。`)}catch(error){if(!closed){prepared=null;message.textContent=error.message+'；请重新预览后再导入。'}}finally{if(!closed)setBusy(false)}};
+}
+
+// RETRIEVAL_EVALUATION_BUNDLE_START
+'use strict';
+function retrievalEvaluationDialog(){
+ if(S.auth?.role!=='admin')return;
+ const owner=String(S.auth.id),dialog=extraDialog(`<div class="retrieval-evaluation"><div class="dialogtop"><h2>检索诊断与评测</h2><button data-close>关闭</button></div><p>只运行本地检索，不调用DeepSeek、不写入对话历史。分数用于排序，不是准确率。</p><section><form id="retrieval-diagnostic"><label>测试问题<textarea name="question" maxlength="4000" required placeholder="例如：相机触发丢帧如何排查？"></textarea></label><label>来源数量<select name="top_k">${[1,3,5,8].map(n=>`<option ${n===5?'selected':''}>${n}</option>`).join('')}</select></label><button class="primary">试检索</button></form><div id="retrieval-diagnostic-results" aria-live="polite"></div></section><section><h3>固定问题集评测</h3><p>先试检索，复制正确来源的source_type和source_id作为预期标签。保存同一问题集，便于知识库更新前后重复比较。</p><label>导入已有JSON问题集<input id="retrieval-eval-file" type="file" accept=".json,application/json"></label><label>问题集JSON<textarea id="retrieval-eval-json" spellcheck="false"></textarea></label><div class="toolbar"><button id="retrieval-eval-run" class="primary">运行评测</button><button id="retrieval-eval-save">保存问题集</button><button id="retrieval-eval-export" hidden>导出评测报告</button></div><p class="subtle">最多50个问题，每题1至10个预期来源。Recall@K为各题召回比例的平均值；HitRate@K为至少命中一个来源的问题占比；MRR@K衡量首次命中的排序。缺失来源仍计入分母。这些指标不代表生成答案或视觉检测准确率。</p><div id="retrieval-eval-results" aria-live="polite"></div></section><p id="retrieval-eval-error" class="error" role="alert"></p></div>`);
+ dialog.classList.add('retrieval-evaluation-dialog');
+ let report=null,diagnosticSerial=0;
+ const current=()=>dialog.isConnected&&S.auth?.role==='admin'&&String(S.auth.id)===owner;
+ const example={top_k:5,cases:[{question:'填写真实现场问题',expected_sources:[{source_type:'technical_experiences',source_id:'填写正确来源ID'}]}]};
+ dialog.querySelector('#retrieval-eval-json').value=JSON.stringify(example,null,2);
+ dialog.querySelector('#retrieval-diagnostic').onsubmit=async event=>{
+  event.preventDefault();const serial=++diagnosticSerial,form=event.target,button=form.querySelector('button');button.disabled=true;
+  dialog.querySelector('#retrieval-eval-error').textContent='';
+  try{
+   const result=await request('/api/assistant/retrieval-test',{question:form.elements.question.value,top_k:Number(form.elements.top_k.value)});
+   if(!current()||serial!==diagnosticSerial)return;
+   dialog.querySelector('#retrieval-diagnostic-results').innerHTML=`<p>索引版本：${esc(result.index_version)} · ${esc(result.score_note)}</p>`+(result.results.length?result.results.map((r,i)=>`<article><strong>${i+1}. ${esc(r.title)}</strong><p>相关性 ${esc(r.score)} · 匹配词：${(r.matched_terms||[]).map(esc).join('、')}</p><pre>${esc(JSON.stringify({source_type:r.source_type,source_id:r.source_id}))}</pre><details><summary>查看片段依据</summary><p>${esc(r.text)}</p></details></article>`).join(''):'<p>没有检索到匹配来源。先检查知识是否已导入、案例是否已解决以及问题表达。</p>');
+  }catch(error){if(current())dialog.querySelector('#retrieval-eval-error').textContent=error.message}
+  finally{if(current())button.disabled=false}
+ };
+ dialog.querySelector('#retrieval-eval-file').onchange=async event=>{
+  try{const file=event.target.files[0];if(!file)return;if(file.size>256000)throw Error('问题集不能超过256 KB');const value=JSON.parse(await file.text());if(current())dialog.querySelector('#retrieval-eval-json').value=JSON.stringify(value,null,2)}
+  catch(error){if(current())dialog.querySelector('#retrieval-eval-error').textContent=error.message}
+ };
+ dialog.querySelector('#retrieval-eval-save').onclick=()=>{try{const value=JSON.parse(dialog.querySelector('#retrieval-eval-json').value);download('AOI-检索评测集.json',JSON.stringify(value,null,2),'application/json')}catch(error){dialog.querySelector('#retrieval-eval-error').textContent=error.message}};
+ dialog.querySelector('#retrieval-eval-export').onclick=()=>{if(report)download('AOI-检索评测报告.json',JSON.stringify(report,null,2),'application/json')};
+ dialog.querySelector('#retrieval-eval-run').onclick=async event=>{
+  const button=event.target;button.disabled=true;dialog.querySelector('#retrieval-eval-error').textContent='';
+  try{
+   const payload=JSON.parse(dialog.querySelector('#retrieval-eval-json').value);
+   report=await request('/api/assistant/evaluate',payload);if(!current())return;
+   const pct=n=>(Number(n)*100).toFixed(1)+'%';
+   dialog.querySelector('#retrieval-eval-results').innerHTML=`<div class="maintenance-metrics"><span>HitRate@${esc(report.top_k)}<b>${pct(report.hit_rate_at_k)}</b></span><span>Recall@${esc(report.top_k)}<b>${pct(report.recall_at_k)}</b></span><span>MRR@${esc(report.top_k)}<b>${Number(report.mrr_at_k).toFixed(3)}</b></span></div><p>问题数 ${esc(report.case_count)} · 索引版本 ${esc(report.index_version)} · 预期标签未在索引中找到 ${esc(report.unavailable_expected_count)} 项</p><div class="maintenance-scroll"><table><thead><tr><th>问题</th><th>命中</th><th>首次排名</th></tr></thead><tbody>${report.cases.map(r=>`<tr><td>${esc(r.question)}</td><td>${r.hit?'是':'否'}</td><td>${esc(r.first_relevant_rank??'未命中')}</td></tr>`).join('')}</tbody></table></div>`;
+   dialog.querySelector('#retrieval-eval-export').hidden=false;dialog.querySelector('#retrieval-eval-results').scrollIntoView({block:'nearest',behavior:'smooth'});
+  }catch(error){if(current())dialog.querySelector('#retrieval-eval-error').textContent=error.message}
+  finally{if(current())button.disabled=false}
+ };
 }
 
 // TECHNICAL_BUNDLE_START
@@ -1026,4 +1065,64 @@ async function crmPage(){
   }catch(e){if(epoch===crmEpoch&&page==='crm'){$('#crm-error').textContent=e.message;article.innerHTML='<p role="alert">'+esc(e.message)+'</p>'}}finally{busy=false;if(epoch===crmEpoch&&page==='crm')form.querySelector('[type=submit]').disabled=false}
  }
  form.onsubmit=e=>{e.preventDefault();submit(Object.fromEntries(new FormData(form)))};
+}
+
+// MAINTENANCE_BUNDLE_START
+'use strict';
+const maintenanceUI={epoch:0,owner:null,status:null,job:null};
+function maintenanceCurrent(epoch,owner){return page==='maintenance'&&maintenanceUI.epoch===epoch&&S.auth?.role==='admin'&&String(S.auth.id)===owner}
+function maintenanceBytes(n){return Number(n||0).toLocaleString('zh-CN')+' bytes'}
+function maintenanceQuote(value){if(/["\r\n%`$!&|<>^]/.test(value))throw Error('路径含特殊字符，请按操作文档在服务器配置备份参数。');return '"'+value+'"'}
+async function maintenancePage(){
+ const owner=String(S.auth?.id??''),epoch=++maintenanceUI.epoch;
+ if(owner!==maintenanceUI.owner){maintenanceUI.owner=owner;maintenanceUI.status=null;maintenanceUI.job=null}
+ if(S.auth?.role!=='admin'){$('#content').innerHTML=title('MAINTENANCE','系统维护','管理员登录后查看运行目录和资料检查。');return}
+ $('#content').innerHTML=title('MAINTENANCE','系统维护','确认当前运行数据，按需检查资料完整性并准备可核验的备份。')+`<section id="maintenance-status" class="panel" aria-live="polite">正在读取运行状态…</section><section class="panel maintenance-section"><h2>资料完整性巡检</h2><p>检查资料引用、文件大小、重复候选及未引用文件。检查在后台运行，不修改资料。</p><div class="toolbar"><label class="maintenance-check"><input id="maintenance-hashes" type="checkbox">同时校验已登记的SHA256（大文件较多时耗时增加）</label><button id="maintenance-inspect" class="primary">开始巡检</button><button id="maintenance-export" hidden>导出巡检报告</button></div><div id="maintenance-progress" role="status"></div><p id="maintenance-error" class="error" role="alert"></p><div id="maintenance-results"></div></section><section class="panel maintenance-section"><h2>完整数据备份</h2><div id="maintenance-backup">正在读取备份配置…</div></section>`;
+ $('#maintenance-inspect').onclick=()=>maintenanceInspect(epoch,owner);
+ $('#maintenance-export').onclick=()=>{if(maintenanceUI.job?.result)download('AOI-巡检报告.json',JSON.stringify(maintenanceUI.job.result,null,2),'application/json')};
+ try{
+  const status=await request('/api/maintenance/status');if(!maintenanceCurrent(epoch,owner))return;
+  maintenanceUI.status=status;maintenanceRenderStatus(status);maintenanceRenderBackup(status);
+  if(maintenanceUI.job){maintenanceRenderJob(maintenanceUI.job);if(['queued','running'].includes(maintenanceUI.job.state))await maintenancePoll(epoch,owner,maintenanceUI.job.id)}
+ }catch(error){if(maintenanceCurrent(epoch,owner))$('#maintenance-status').textContent='状态读取失败：'+error.message}
+}
+function maintenanceRenderStatus(status){
+ const c=status.counts||{},warning=status.data_inside_project;
+ $('#maintenance-status').innerHTML=`<div class="panelhead"><h2>当前服务器运行数据</h2><span class="pill">${esc(status.engine)}</span></div><dl class="maintenance-paths"><dt>实际数据目录</dt><dd><code>${esc(status.data_root)}</code></dd><dt>业务数据库</dt><dd><code>${esc(status.database_path||'MySQL服务；数据库需独立备份')}</code></dd><dt>代码目录</dt><dd><code>${esc(status.project_root)}</code></dd></dl><p class="${warning?'error':'subtle'}">${warning?'当前数据路径位于代码目录层级内，请核对Git跟踪或容器挂载，并保全实际数据。':'当前数据位于工程外，代码和运行数据分开保存。'}</p>${status.legacy_database_tracked===true?'<p class="maintenance-warning">仓库仍跟踪历史data/aoi.db；.gitignore不能保护已跟踪文件。当前运行数据以此页实际目录为准。</p>':''}<div class="maintenance-metrics">${[['项目',c.projects],['产品',c.products],['检测工程',c.engineering_projects],['资源',c.assets],['账号',c.app_users]].map(([label,n])=>`<span>${label}<b>${esc(n??'—')}</b></span>`).join('')}</div><p class="subtle">磁盘剩余 ${esc(maintenanceBytes(status.disk_free_bytes))} · 状态时间 ${esc(status.checked_at)}。仅管理员可见。</p>`;
+}
+function maintenanceRenderBackup(status){
+ if(!status.backup_supported){$('#maintenance-backup').textContent='当前为MySQL模式，需要同时备份MySQL服务及运行目录。SQLite完整备份命令不适用。';return}
+ try{
+  const sep=status.project_root.includes('\\')?'\\':'/',timestamp=new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'}).replace(/[-: ]/g,'').slice(0,14);
+  const output=status.suggested_backup_dir+sep+'AOI-'+timestamp+'.zip';
+  const command='python '+maintenanceQuote(status.project_root+sep+'manage.py')+' backup-data --data-dir '+maintenanceQuote(status.data_root)+' --output '+maintenanceQuote(output)+' --server-stopped';
+  const verify='python '+maintenanceQuote(status.project_root+sep+'manage.py')+' backup-data --verify '+maintenanceQuote(output);
+  $('#maintenance-backup').innerHTML=`<p>先停止网站及其他写入进程，再在服务器执行。完整备份包含业务库、附件、账号哈希、私人资料及本地缓存；外部模型、NAS与Windows授权另行保全。</p><p>工具将SQLite库与WAL合并为副本，生成逐文件清单并校验；目标必须在代码和数据目录之外，已有文件不会覆盖。</p><label>生成备份<textarea id="maintenance-backup-command" rows="4" readonly></textarea></label><label>再次核验已有备份<textarea id="maintenance-verify-command" rows="3" readonly></textarea></label><p class="subtle">恢复到全新目录验证，通过AOI_DATA切换。保留原库与备份；完整操作见仓库docs/operations/BACKUP.md。</p>`;
+  $('#maintenance-backup-command').value=command;$('#maintenance-verify-command').value=verify;
+ }catch(error){$('#maintenance-backup').textContent=error.message}
+}
+async function maintenanceInspect(epoch,owner){
+ $('#maintenance-error').textContent='';$('#maintenance-inspect').disabled=true;
+ try{
+  const job=await request('/api/maintenance/inspect',{verify_hashes:$('#maintenance-hashes').checked});
+  if(!maintenanceCurrent(epoch,owner))return;maintenanceUI.job=job;maintenanceRenderJob(job);await maintenancePoll(epoch,owner,job.id);
+ }catch(error){if(maintenanceCurrent(epoch,owner))$('#maintenance-error').textContent=error.message}
+ finally{if(maintenanceCurrent(epoch,owner))$('#maintenance-inspect').disabled=false}
+}
+async function maintenancePoll(epoch,owner,id){
+ while(maintenanceCurrent(epoch,owner)){
+  const job=await request('/api/maintenance/job?id='+encodeURIComponent(id));
+  if(!maintenanceCurrent(epoch,owner))return;maintenanceUI.job=job;maintenanceRenderJob(job);
+  if(!['queued','running'].includes(job.state))return;
+  await new Promise(resolve=>setTimeout(resolve,1000));
+ }
+}
+function maintenanceRenderJob(job){
+ $('#maintenance-inspect').disabled=['queued','running'].includes(job.state);
+ $('#maintenance-progress').textContent=(job.percent??0)+'% · '+job.message;
+ const r=job.result;if(!r)return;
+ $('#maintenance-export').hidden=false;
+ const labels={unregistered_path:'未登记本地路径',unsafe_path:'路径越界或格式异常',missing_file:'文件缺失',size_mismatch:'大小不一致',invalid_registered_hash:'登记指纹无效',hash_mismatch:'SHA256不一致',unreadable_file:'文件无法读取'};
+ const checks=r.database_checks||{};
+ $('#maintenance-results').innerHTML=`<p>${esc(r.scope)}</p><div class="maintenance-metrics">${Object.entries(r.issue_counts||{}).map(([kind,n])=>`<span>${esc(labels[kind]||kind)}<b>${esc(n)}</b></span>`).join('')||'<span>本地资料检查<b>未发现异常</b></span>'}</div><p>SQLite快速检查：${esc(checks.quick_check?.join('；')||'当前数据库不适用')}；外键异常：${esc(checks.foreign_key_issue_count??'未执行')}；内容指纹：${r.hashes_verified?'已请求校验已登记SHA256':'未请求'}</p><details><summary>资料问题 ${esc((r.issues||[]).length)} 条${r.issues_truncated?'（仅前100条）':''}</summary><div class="maintenance-scroll"><table><thead><tr><th>资源ID</th><th>资料名称</th><th>检查项</th></tr></thead><tbody>${(r.issues||[]).map(x=>`<tr><td>${esc(x.asset_id)}</td><td>${esc(x.file_name)}</td><td>${esc(labels[x.kind]||x.kind)}</td></tr>`).join('')}</tbody></table></div></details><details><summary>登记SHA256相同的重复候选 ${esc(r.duplicate_group_count)} 组</summary><ul>${(r.duplicate_groups||[]).map(x=>`<li>资源ID：${x.asset_ids.map(esc).join('、')} · 共${esc(x.asset_count)}条</li>`).join('')}</ul><p class="subtle">仅列前50组，每组最多50个ID；不代表视觉近似或可安全删除。</p></details><details><summary>未引用文件候选 ${esc(r.orphan_count)} 个</summary><ul>${(r.orphan_candidates||[]).map(x=>`<li><code>${esc(x)}</code></li>`).join('')}</ul><p class="subtle">仅列前50个。可能包含正在上传的文件，请完成上传后复查；系统不会自动删除。无法读取目录：${esc(r.unreadable_directory_count??0)}。</p></details>`;
 }

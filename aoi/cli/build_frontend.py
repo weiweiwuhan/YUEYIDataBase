@@ -2,8 +2,8 @@
 import argparse
 from aoi.paths import PROJECT_ROOT
 
-JS=[('OFFLINE','offline/offline.js'),('ASSISTANT','assistant/assistant.js'),('TECHNICAL','knowledge/technical.js'),('KNOWLEDGE','knowledge/knowledge.js'),('RESOURCE','knowledge/resources.js'),('CATALOG','catalog/catalog.js'),('PRESALES','presales/presales.js'),('PRIVATE_KNOWLEDGE','private_knowledge/private_knowledge.js'),('CRM','crm/crm.js')]
-CSS=[('OFFLINE','offline/offline.css'),('ASSISTANT','assistant/assistant.css'),('CATALOG','catalog/catalog.css'),('TECHNICAL','knowledge/technical.css'),('PRESALES','presales/presales.css'),('PRIVATE_KNOWLEDGE','private_knowledge/private_knowledge.css'),('CRM','crm/crm.css')]
+JS=[('OFFLINE','offline/offline.js'),('ASSISTANT','assistant/assistant.js'),('RETRIEVAL_EVALUATION','assistant/evaluation.js'),('TECHNICAL','knowledge/technical.js'),('KNOWLEDGE','knowledge/knowledge.js'),('RESOURCE','knowledge/resources.js'),('CATALOG','catalog/catalog.js'),('PRESALES','presales/presales.js'),('PRIVATE_KNOWLEDGE','private_knowledge/private_knowledge.js'),('CRM','crm/crm.js'),('MAINTENANCE','maintenance/maintenance.js')]
+CSS=[('OFFLINE','offline/offline.css'),('ASSISTANT','assistant/assistant.css'),('CATALOG','catalog/catalog.css'),('TECHNICAL','knowledge/technical.css'),('PRESALES','presales/presales.css'),('PRIVATE_KNOWLEDGE','private_knowledge/private_knowledge.css'),('CRM','crm/crm.css'),('MAINTENANCE','maintenance/maintenance.css')]
 
 def artifacts():
     source=PROJECT_ROOT/'static/src'

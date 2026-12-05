@@ -11,7 +11,7 @@ COMMANDS={
     'diagnose-crm-links':'aoi.cli.diagnose_crm_links', 'crm-replay':'aoi.crm.replay',
     'collect-bossard':'aoi.collector.run_bossard_collector', 'bossard-catalog':'aoi.collector.bossard_catalog',
     'backfill-previews':'aoi.cli.backfill_previews', 'verify-knowledge':'aoi.cli.verify_knowledge',
-    'recover-data':'aoi.cli.recover_data', 'make-sample':'aoi.cli.make_sample', 'test':'aoi.cli.run_tests',
+    'backup-data':'aoi.cli.backup_data', 'recover-data':'aoi.cli.recover_data', 'make-sample':'aoi.cli.make_sample', 'test':'aoi.cli.run_tests',
 }
 
 def main(argv=None):

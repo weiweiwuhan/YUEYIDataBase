@@ -21,3 +21,7 @@
 说明中的示例路径和业务数据不是当前公司生产配置。密钥配置在运行服务的环境中，业务数据留在实际AOI_DATA目录，不写入文档或版本库。
 
 - [数据回退与Git stash恢复排查](operations/DATA_RECOVERY.md)
+
+- [同类公开项目对比与本工程优化](research/OPEN_SOURCE_REVIEW.md)
+- [系统维护、巡检与完整备份](operations/BACKUP.md)
+- [知识检索诊断与评测](assistant/EVALUATION.md)

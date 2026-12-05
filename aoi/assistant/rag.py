@@ -30,6 +30,7 @@ MAX_DOCUMENT_CHARS = 20000
 MAX_INDEX_CHARS = 24_000_000
 MAX_QUESTION_CHARS = 4000
 INDEX_FORMAT = 1
+RETRIEVAL_VERSION = "bm25-source-diversity-v1"
 _GENERATION_SLOTS = threading.BoundedSemaphore(4)
 _STOP_CHARACTERS = frozenset("的了是在有和与及或我你他她它们这那怎么如何什么吗呢呀啊请问一下一个当前进行可以需要出现问题情况时候为什么是否")
 _ASCII_STOP_WORDS = frozenset(("a", "an", "the", "is", "are", "i", "my", "how", "what", "to", "of", "and", "or", "in", "on", "for", "it", "can", "do"))
@@ -262,7 +263,7 @@ class RagAssistant:
                 "version": snapshot["version"], "updated_at": snapshot["updated_at"],
                 "configured": config["configured"], "model": config["model"],
                 "provider": config["provider"], "local": config["local"],
-                "retrieval": "local_bm25", "warning": warning,
+                "retrieval": "local_bm25", "source_diversity": True, "retrieval_version": RETRIEVAL_VERSION, "warning": warning,
                 "max_documents": MAX_DOCUMENTS}
 
     def retrieve(self, question, top_k=5):
@@ -297,14 +298,36 @@ class RagAssistant:
                 score *= 1.12
             eligible.append((score, number))
         eligible.sort(key=lambda pair: (-pair[0], docs[pair[1]]["id"]))
-        result = []
-        for score, number in eligible[:top_k]:
+        result, seen_sources = [], set()
+        for score, number in eligible:
             document = dict(docs[number])
+            key = (document["source_type"], document["source_id"] or document["id"])
+            if key in seen_sources:
+                continue
+            seen_sources.add(key)
             document["text"] = self._excerpt(document["text"], question, 3200)
             document["score"] = round(score, 5)
+            document["matched_terms"] = sorted({term[2:] for term in matches[number] if not term.startswith("c:")})[:16]
             document["index_version"] = snapshot["version"]
             result.append(document)
+            if len(result) >= top_k:
+                break
         return result
+
+    def retrieval_test(self, question, top_k=5):
+        from aoi.assistant.evaluation import top_k as validate_top_k
+        validate_top_k(top_k)
+        with self._index_lock:
+            results = self.retrieve(question, top_k)
+            return {"question": question, "results": results, "index_version": self._snapshot["version"],
+                    "generation_used": False, "retrieval_version": RETRIEVAL_VERSION, "score_note": "BM25相关性分数，用于本次排序，不是准确率或概率。"}
+
+    def evaluate_retrieval(self, cases, top_k=5):
+        from aoi.assistant.evaluation import evaluate, source_key
+        with self._index_lock:
+            available = {source_key(d) for d in self._snapshot["documents"]}
+            result = evaluate(self.retrieve, cases, top_k, available)
+            return {**result, "index_version": self._snapshot["version"], "retrieval_version": RETRIEVAL_VERSION}
 
     @staticmethod
     def _excerpt(text, question, limit):

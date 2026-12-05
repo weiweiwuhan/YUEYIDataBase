@@ -2,7 +2,7 @@
 
 > 以项目串联检测资料，让每一张图片有出处、每一个缺陷可追溯、每一次售后经验可复用。
 
-当前应用版本：**1.23.2**，版本及代码更新时间以 [version.json](version.json) 和网页左下角显示为准。
+当前应用版本：**1.24.0**，版本及代码更新时间以 [version.json](version.json) 和网页左下角显示为准。
 
 长期项目背景、当前部署与设计决策见 [PROJECT.md](PROJECT.md)；Codex 的项目执行规范见 [AGENTS.md](AGENTS.md)。
 
@@ -37,6 +37,17 @@
 | 私人知识备份 | 管理员专属的图片、PPT、文档、实验数据与思考笔记；独立存储、预览、检索、回收站和完整备份 |
 
 “使用指南”已替换为“AI智能问答助手”；MySQL SQL 栏目不再显示在导航中，但 MySQL 运行支持保留，SQL 导出接口仅管理员可用。
+
+## 1.24.0：资料完整性与知识检索可评测
+
+已对Paperless-ngx、FiftyOne、CVAT、Label Studio、Dify、RAGFlow及LightRAG的公开仓库进行活跃度和相关能力核对，详见[同类项目对比与优化说明](docs/research/OPEN_SOURCE_REVIEW.md)。
+
+- 管理员左侧“系统维护”：显示真实运行数据目录，手动后台巡检文件存在性、大小、可选SHA256、重复候选和未引用文件；不自动删除或修改资料。
+- 完整SQLite备份：`python manage.py backup-data --data-dir 实际目录 --output 工程外新ZIP --server-stopped`，先停服；包含运行目录、账号和私人模块，生成逐文件清单并校验，拒绝覆盖已有文件。[操作说明](docs/operations/BACKUP.md)。
+- AI问答知识库管理增加“检索诊断与评测”：只运行本地检索，查看来源和匹配词，导入/保存固定问题集，计算HitRate、Recall和MRR；不会调用模型或保存为对话。[指标和用法](docs/assistant/EVALUATION.md)。
+- 基础BM25检索按原始来源去重，让长文的多个片段不挤占全部候选名额。评测记录知识索引和算法版本，指标不代表生成答案正确率或视觉检测精度。
+
+本次没有数据库结构迁移、自动恢复或生产资料修改。代码更新后继续使用固定AOI_DATA的工程外启动入口。
 
 ## 数据回退紧急排查
 

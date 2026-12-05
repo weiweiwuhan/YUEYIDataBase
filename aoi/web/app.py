@@ -47,6 +47,15 @@ def get_offline_engine():
             from aoi.offline.queue import OfflineQueue
             OFFLINE_ENGINE=OfflineQueue(DATA)
         return OFFLINE_ENGINE
+MAINTENANCE_ENGINE=None
+MAINTENANCE_ENGINE_LOCK=threading.Lock()
+def get_maintenance_engine():
+    global MAINTENANCE_ENGINE
+    with MAINTENANCE_ENGINE_LOCK:
+        if MAINTENANCE_ENGINE is None:
+            from aoi.operations.maintenance import MaintenanceService
+            MAINTENANCE_ENGINE=MaintenanceService(DATA,ROOT,connect,execute,MYSQL)
+        return MAINTENANCE_ENGINE
 ACTOR=threading.local()
 STATE_LOCK=threading.RLock()
 WRITE_LOCK=threading.Lock()
@@ -362,7 +371,7 @@ class Handler(BaseHTTPRequestHandler):
         else:encoded=False
         self.send_response(status)
         if encoded:self.send_header('Content-Encoding','gzip')
-        private=self.path.startswith(('/api/private-knowledge/','/api/crm/'))
+        private=self.path.startswith(('/api/private-knowledge/','/api/crm/','/api/maintenance/'))
         if private:self.send_header('Referrer-Policy','no-referrer')
         self.send_header('Vary','Accept-Encoding, Cookie' if private else 'Accept-Encoding');self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(b)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','no-store, private' if private else 'no-store');self.end_headers();self.wfile.write(b)
     def stream_chat(self,engine,user,payload):
@@ -386,6 +395,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         p=urlparse(self.path);c=None
         try:
+            if p.path.startswith('/api/maintenance/'):
+                c=connect();user=self.require(c,True);c.close();c=None
+                engine=get_maintenance_engine()
+                if p.path=='/api/maintenance/status':self.reply(engine.status(user));return
+                if p.path=='/api/maintenance/job':self.reply(engine.get(user,parse_qs(p.query).get('id',[''])[0]));return
+                raise ValueError('未知系统维护接口')
             if p.path.startswith('/api/crm/'):
                 c=connect();user=self.require(c,True);c.close();c=None
                 if p.path=='/api/crm/job':self.reply(get_crm_engine().jobs.get(user,parse_qs(p.query).get('id',[''])[0]));return
@@ -544,6 +559,12 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if n>1024*1024*1024:raise ValueError('单次上传上限 1 GB')
             p=urlparse(self.path);c=connect()
+            if p.path.startswith('/api/maintenance/'):
+                user=self.require(c,True);c.close();c=None
+                if not 0<n<=1024:raise ValueError('巡检参数须为非空且不超过1 KB')
+                payload=json.loads(self.rfile.read(n))
+                if p.path=='/api/maintenance/inspect':self.reply(get_maintenance_engine().start(user,payload));return
+                raise ValueError('未知系统维护接口')
             if p.path.startswith('/api/crm/'):
                 user=self.require(c,True);c.close();c=None
                 if n>128000:raise ValueError('CRM查询请求过大')
@@ -587,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
                 result=apply_import(c,execute,save,plan);commit_write(c,self)
                 self.reply({'ok':True,**result,'errors':[]});return
             if p.path.startswith('/api/assistant/') or p.path.startswith('/api/after-sales/import'):
-                admin=p.path in ('/api/assistant/rebuild','/api/assistant/knowledge-import','/api/after-sales/import','/api/after-sales/import-preview')
+                admin=p.path in ('/api/assistant/rebuild','/api/assistant/knowledge-import','/api/after-sales/import','/api/after-sales/import-preview','/api/assistant/retrieval-test','/api/assistant/evaluate')
                 user=self.require(c,admin);c.close();c=None;engine=get_assistant_engine();q=parse_qs(p.query)
                 if p.path in ('/api/assistant/knowledge-import','/api/after-sales/import','/api/after-sales/import-preview'):
                     if not 0<n<=5*1024*1024:raise ValueError('导入文件须为 1 字节至 5 MB')
@@ -611,9 +632,11 @@ class Handler(BaseHTTPRequestHandler):
                     try:status=engine.rebuild();updated=True
                     except Exception:status={'warning':'售后数据已导入，知识索引更新失败，请点击更新知识库重试'};updated=False
                     self.reply({'imported':len(plan['rows']),'duplicates':plan['duplicate_count'],'index_updated':updated,'status':status});return
-                if n>65536:raise ValueError('问答请求过大')
+                if n>(256000 if p.path=='/api/assistant/evaluate' else 65536):raise ValueError('问答请求过大')
                 payload=json.loads(self.rfile.read(n) or b'{}')
                 if not isinstance(payload,dict):raise ValueError('问答请求必须是对象')
+                if p.path=='/api/assistant/retrieval-test':self.reply(engine.retrieval_test(payload));return
+                if p.path=='/api/assistant/evaluate':self.reply(engine.evaluate_retrieval(payload));return
                 if p.path=='/api/assistant/rebuild':self.reply(engine.rebuild());return
                 if p.path=='/api/assistant/chat-stream':self.stream_chat(engine,user,payload);return
                 if p.path=='/api/assistant/chat':self.reply(engine.chat(user,payload.get('question',''),payload.get('conversation_id')));return
