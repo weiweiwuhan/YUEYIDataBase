@@ -4,6 +4,8 @@
 
 当前应用版本：**1.23.2**，版本及代码更新时间以 [version.json](version.json) 和网页左下角显示为准。
 
+长期项目背景、当前部署与设计决策见 [PROJECT.md](PROJECT.md)；Codex 的项目执行规范见 [AGENTS.md](AGENTS.md)。
+
 本项目将项目、产品、检测工程、图片、缺陷、技术协议和售后经验关联管理，支持公司内网共享、模型测试记录、本地模型离线分割，以及基于知识库的 AI 问答。
 
 第一次了解知识图谱，可先阅读[知识图谱入门与录入规范](#知识图谱入门与录入规范)，包含三元组、与现有表的关系以及工业检测资料的录入示例。
@@ -71,7 +73,7 @@ python -m venv ..\yueyi-venv
 ..\yueyi-venv\Scripts\python.exe -m pip install -r requirements.txt
 
 set "AOI_DATA=D:\YueyiData"
-..\yueyi-venv\Scripts\python.exe manage_users.py
+..\yueyi-venv\Scripts\python.exe manage.py users
 ..\yueyi-venv\Scripts\python.exe app.py --no-browser
 ```
 
